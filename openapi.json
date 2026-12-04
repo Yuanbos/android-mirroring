@@ -1,0 +1,5415 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "同屏控制台 API",
+    "version": "3.0.0",
+    "description": "设备查询、APK 安装与 ADB 任务。\n\n## 鉴权\n\n使用 `Authorization: Bearer <API Key>`。在「API 管理 → API 密钥」启用密钥并授权。新版密钥的分组和设备均可留空，分别表示不限，同时选择取交集。接口逐项授权，APK 采用统一格式、签名及受保护应用校验。仅限 HTTPS 的密钥通过 HTTP 调用时返回 `403 HTTPS_REQUIRED`。\n\n## APK 管理\n\n通过 POST /api/v3/apks 上传单个 APK。拆分 APK 需要密钥启用「允许上传拆分 APK」，上传各组件后用 POST /api/v3/apk-sets 创建集合。安装任务使用对应命令的全局开关、「提交安装任务」接口权限及密钥的「APK 安装方式」范围。卸载使用专用提交和查询接口。安装回调中的 batchId 对应安装任务的 taskId。\n\n## ADB 任务\n\n业务服务提交 deviceIds 和 adbArgs。APK 安装、卸载及结果查询使用 APK 管理接口。ADB 接口按接口权限、命令全局开关和密钥的即时或延时授权处理。目标设备须已登记且已授权。即时和延时 ADB 共用幂等记录。SSE 断线后任务继续，有查询权限即可按任务编号补查。\n\n## 任务完成回调\n\n异步任务进入终态且密钥有效、已配置回调地址时，发送一次 `POST application/json`。地址须使用公网 HTTPS 443 和可信证书，回调不跟随重定向。\n\n安装事件 `installation.batch.completed` 使用 `batchId`。卸载、延时 ADB、设备连接、设备导航和 ADB 诊断事件使用 `taskId`。所有事件均包含 `event`、`status` 和 `counts`。`X-Mirror-Event-Id` 与正文中的批次或任务编号一致，可用于去重。即时 ADB 通过 SSE 返回结果。\n\n将回调密钥做 Base64URL 解码，以 UTF-8 字符串「`X-Mirror-Timestamp` 的 Unix 秒 + 点号 + 原始 JSON 正文」计算 HMAC-SHA-256。`X-Mirror-Signature` 为 `sha256=` 加 64 位小写十六进制摘要。\n\n`2xx` 确认接收，其他状态记为失败，无回执时待核实。回调不自动重试。尚未投递的回调随任务结果保存，重启后可继续投递。队列达到基础配置中的待投递上限时，新回调记为已跳过，可通过任务接口查询结果。\n\n## 请求日志\n\n用 `X-Request-Id` 在桌面端关联任务提交的来源 IP、请求参数、响应和回调。默认使用对端 IP，仅信任已配置代理提供的转发信息。"
+  },
+  "servers": [
+    {
+      "url": "https://127.0.0.1:8766",
+      "description": "本机 HTTPS 地址。客户端须信任证书。"
+    },
+    {
+      "url": "http://127.0.0.1:8765",
+      "description": "本机 HTTP 地址。密钥须允许 HTTP。"
+    }
+  ],
+  "security": [
+    {
+      "BearerApiKey": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "服务状态",
+      "description": "检查服务和密钥状态。"
+    },
+    {
+      "name": "设备管理",
+      "description": "查询授权设备。"
+    },
+    {
+      "name": "APK 管理",
+      "description": "上传和查询 APK，管理安装与卸载任务。"
+    },
+    {
+      "name": "即时 ADB 命令",
+      "description": "提交 ADB 参数并以 SSE 接收摘要。"
+    },
+    {
+      "name": "延时 ADB 命令",
+      "description": "提交普通延时 ADB 任务，查询即时及延时 ADB 结果。"
+    },
+    {
+      "name": "文件与诊断",
+      "description": "管理有限文件传输、日志及诊断产物。"
+    }
+  ],
+  "paths": {
+    "/api/v3/health": {
+      "get": {
+        "tags": [
+          "服务状态"
+        ],
+        "summary": "检查服务状态",
+        "operationId": "getHealth",
+        "description": "需「检查服务状态」权限。",
+        "responses": {
+          "200": {
+            "description": "服务可用。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                },
+                "example": {
+                  "status": "ok",
+                  "version": "v3"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v3/devices": {
+      "get": {
+        "tags": [
+          "设备管理"
+        ],
+        "summary": "查询设备",
+        "operationId": "listDevices",
+        "description": "需「查询设备」权限。支持按分组筛选，返回连接状态、执行器优先和待核实状态。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DeviceGroup"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "授权设备列表，无匹配时为空。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceList"
+                },
+                "example": {
+                  "devices": [
+                    {
+                      "deviceId": "11111111111111111111111111111111",
+                      "name": "测试设备 01",
+                      "group": "验收组",
+                      "enabled": true,
+                      "connectionStatus": "online",
+                      "executorPriority": false,
+                      "pendingConfirmation": false
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "分组参数为空、重复或不符合格式。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "INVALID_QUERY": {
+                    "summary": "查询参数无效",
+                    "value": {
+                      "code": "INVALID_QUERY",
+                      "message": "设备分组无效。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v3/apks": {
+      "post": {
+        "tags": [
+          "APK 管理"
+        ],
+        "summary": "上传 APK",
+        "operationId": "uploadApk",
+        "description": "需「上传 APK」权限。上传单个 .apk，拆分组件及依赖拆分组件的基础 APK 需启用「允许上传拆分 APK」。按包名、版本代码、拆分信息和签名集合去重，已上传返回 200 和原 apkId。",
+        "requestBody": {
+          "description": "仅接受 file 文件字段，大小 1 字节至 256 MiB。",
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "title": "APK 上传表单",
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "file": {
+                    "title": "APK 文件",
+                    "type": "string",
+                    "format": "binary",
+                    "description": "一个完整 APK 或 APK 组件。文件名最多 255 个字符，不包含路径和控制字符。",
+                    "x-max-file-size-bytes": 268435456
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "该版本已上传，返回原 apkId。原文件可能大于当前上传上限。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "Location": {
+                "$ref": "#/components/headers/Location",
+                "description": "APK 详情地址 /api/v3/apks/{apkId}。"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Apk"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "alreadyUploaded",
+                        "message"
+                      ],
+                      "properties": {
+                        "alreadyUploaded": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ],
+                          "description": "是否复用了已有 APK 记录。"
+                        },
+                        "message": {
+                          "type": "string",
+                          "description": "供界面或日志展示的中文提示。"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "apkId": "22222222222222222222222222222222",
+                  "fileName": "sample.apk",
+                  "packageName": "org.example.sample",
+                  "versionCode": 17,
+                  "versionName": "1.7.0",
+                  "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "signerSha256Digests": [
+                    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                  ],
+                  "sizeBytes": 24576,
+                  "createdAt": "2026-01-01T09:00:00+08:00",
+                  "uploadedBy": "44444444444444444444444444444444",
+                  "alreadyUploaded": true,
+                  "message": "该版本 APK 已上传。"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "APK 审核通过。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "Location": {
+                "$ref": "#/components/headers/Location",
+                "description": "APK 详情地址 /api/v3/apks/{apkId}。"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Apk"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "sizeBytes": {
+                          "type": "integer",
+                          "maximum": 268435456
+                        }
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "apkId": "22222222222222222222222222222222",
+                  "fileName": "sample.apk",
+                  "packageName": "org.example.sample",
+                  "versionCode": 17,
+                  "versionName": "1.7.0",
+                  "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "signerSha256Digests": [
+                    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                  ],
+                  "sizeBytes": 24576,
+                  "createdAt": "2026-01-01T09:00:00+08:00",
+                  "uploadedBy": "44444444444444444444444444444444"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "上传表单或文件名不符合要求。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "INVALID_UPLOAD": {
+                    "summary": "上传格式无效",
+                    "value": {
+                      "code": "INVALID_UPLOAD",
+                      "message": "请使用 multipart/form-data 的 file 字段上传 APK。"
+                    }
+                  },
+                  "INVALID_APK_NAME": {
+                    "summary": "APK 文件名无效",
+                    "value": {
+                      "code": "INVALID_APK_NAME",
+                      "message": "请上传单个 .apk 文件。"
+                    }
+                  },
+                  "EMPTY_APK": {
+                    "summary": "APK 为空",
+                    "value": {
+                      "code": "EMPTY_APK",
+                      "message": "APK 内容为空。"
+                    }
+                  },
+                  "INVALID_REQUEST": {
+                    "summary": "请求无效",
+                    "value": {
+                      "code": "INVALID_REQUEST",
+                      "message": "请求内容格式错误或超出限制。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "权限、HTTPS 或授权范围不满足。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "FORBIDDEN": {
+                    "summary": "无接口权限",
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "此 API Key 无权调用该接口。"
+                    }
+                  },
+                  "HTTPS_REQUIRED": {
+                    "summary": "仅限 HTTPS",
+                    "value": {
+                      "code": "HTTPS_REQUIRED",
+                      "message": "此 API Key 仅允许 HTTPS。"
+                    }
+                  },
+                  "PERMISSION_DENIED": {
+                    "summary": "权限不足",
+                    "value": {
+                      "code": "PERMISSION_DENIED",
+                      "message": "API 密钥未启用或缺少所需权限。"
+                    }
+                  },
+                  "APK_NOT_ALLOWED": {
+                    "summary": "APK 缺少签名证书",
+                    "value": {
+                      "code": "APK_NOT_ALLOWED",
+                      "message": "APK 缺少已校验的签名证书。"
+                    }
+                  },
+                  "PROTECTED_PACKAGE": {
+                    "summary": "应用受保护",
+                    "value": {
+                      "code": "PROTECTED_PACKAGE",
+                      "message": "此 API 禁止安装或覆盖同屏元素服务和手机执行器。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "APK 上传或审核超时。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "APK_UPLOAD_TIMEOUT": {
+                    "summary": "上传或审核超时",
+                    "value": {
+                      "code": "APK_UPLOAD_TIMEOUT",
+                      "message": "APK 上传或审核超时。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "原文件不可用或校验失败。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "APK_ARTIFACT_UNAVAILABLE": {
+                    "summary": "APK 文件不可用",
+                    "value": {
+                      "code": "APK_ARTIFACT_UNAVAILABLE",
+                      "message": "已审核 APK 文件不可用。"
+                    }
+                  },
+                  "APK_INTEGRITY_MISMATCH": {
+                    "summary": "APK 完整性校验失败",
+                    "value": {
+                      "code": "APK_INTEGRITY_MISMATCH",
+                      "message": "已审核 APK 文件的大小或哈希发生变化。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "APK 或 HTTP 请求体超过大小限制。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "APK_TOO_LARGE": {
+                    "summary": "APK 超过 256 MiB",
+                    "value": {
+                      "code": "APK_TOO_LARGE",
+                      "message": "APK 不得超过 256 MiB。"
+                    }
+                  },
+                  "INVALID_REQUEST": {
+                    "summary": "请求无效",
+                    "value": {
+                      "code": "INVALID_REQUEST",
+                      "message": "请求内容无法读取或超出大小限制。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "APK 校验失败，或密钥未获拆分 APK 上传权限。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "INVALID_APK": {
+                    "summary": "APK 校验失败",
+                    "value": {
+                      "code": "INVALID_APK",
+                      "message": "APK 签名验签失败。"
+                    }
+                  },
+                  "SPLIT_UPLOAD_NOT_GRANTED": {
+                    "summary": "密钥未获拆分 APK 上传权限",
+                    "value": {
+                      "code": "INVALID_APK",
+                      "message": "仅支持可单独安装的 APK，无法处理拆分 APK。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "同时进行的请求或上传过多。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "TOO_MANY_REQUESTS": {
+                    "summary": "请求过多",
+                    "value": {
+                      "code": "TOO_MANY_REQUESTS",
+                      "message": "请求过多，请稍后重试。"
+                    }
+                  },
+                  "UPLOAD_BUSY": {
+                    "summary": "上传繁忙",
+                    "value": {
+                      "code": "UPLOAD_BUSY",
+                      "message": "当前上传较多，请稍后重试。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "description": "服务或依赖暂不可用。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "SERVICE_UNAVAILABLE": {
+                    "summary": "服务不可用",
+                    "value": {
+                      "code": "SERVICE_UNAVAILABLE",
+                      "message": "API 服务暂不可用。"
+                    }
+                  },
+                  "APK_STORAGE_UNAVAILABLE": {
+                    "summary": "存储不可用",
+                    "value": {
+                      "code": "APK_STORAGE_UNAVAILABLE",
+                      "message": "APK 私有目录不可用。"
+                    }
+                  },
+                  "APK_TOOLS_UNAVAILABLE": {
+                    "summary": "验签工具不可用",
+                    "value": {
+                      "code": "APK_TOOLS_UNAVAILABLE",
+                      "message": "APK 验签环境尚未就绪，请在桌面端检查安装进度、许可或手动路径。"
+                    }
+                  },
+                  "APK_UPLOAD_BUSY": {
+                    "summary": "APK 审核繁忙",
+                    "value": {
+                      "code": "APK_UPLOAD_BUSY",
+                      "message": "正在审核其他 APK，请稍后重试。"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "APK 管理"
+        ],
+        "summary": "查询 APK 列表",
+        "operationId": "listApks",
+        "description": "需「查询 APK 列表」权限。按创建时间倒序返回已验签的 APK 和组件记录。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "返回 APK 分页记录。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApkPage"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "apkId": "22222222222222222222222222222222",
+                      "fileName": "sample.apk",
+                      "packageName": "org.example.sample",
+                      "versionCode": 17,
+                      "versionName": "1.7.0",
+                      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "signerSha256Digests": [
+                        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                      ],
+                      "sizeBytes": 24576,
+                      "createdAt": "2026-01-01T09:00:00+08:00",
+                      "uploadedBy": "44444444444444444444444444444444"
+                    }
+                  ],
+                  "limit": 50,
+                  "offset": 0
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidPage"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "权限、HTTPS 或授权范围不满足。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "FORBIDDEN": {
+                    "summary": "无接口权限",
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "此 API Key 无权调用该接口。"
+                    }
+                  },
+                  "HTTPS_REQUIRED": {
+                    "summary": "仅限 HTTPS",
+                    "value": {
+                      "code": "HTTPS_REQUIRED",
+                      "message": "此 API Key 仅允许 HTTPS。"
+                    }
+                  },
+                  "PERMISSION_DENIED": {
+                    "summary": "权限不足",
+                    "value": {
+                      "code": "PERMISSION_DENIED",
+                      "message": "API 密钥未启用或缺少所需权限。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v3/apks/{apkId}": {
+      "get": {
+        "tags": [
+          "APK 管理"
+        ],
+        "summary": "查询 APK 详情",
+        "operationId": "getApk",
+        "description": "需「查询 APK 详情」权限。返回包名、版本、摘要和签名指纹。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApkId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "返回该 APK 的审核信息。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Apk"
+                },
+                "example": {
+                  "apkId": "22222222222222222222222222222222",
+                  "fileName": "sample.apk",
+                  "packageName": "org.example.sample",
+                  "versionCode": 17,
+                  "versionName": "1.7.0",
+                  "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "signerSha256Digests": [
+                    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                  ],
+                  "sizeBytes": 24576,
+                  "createdAt": "2026-01-01T09:00:00+08:00",
+                  "uploadedBy": "44444444444444444444444444444444"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "权限、HTTPS 或授权范围不满足。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "FORBIDDEN": {
+                    "summary": "无接口权限",
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "此 API Key 无权调用该接口。"
+                    }
+                  },
+                  "HTTPS_REQUIRED": {
+                    "summary": "仅限 HTTPS",
+                    "value": {
+                      "code": "HTTPS_REQUIRED",
+                      "message": "此 API Key 仅允许 HTTPS。"
+                    }
+                  },
+                  "PERMISSION_DENIED": {
+                    "summary": "权限不足",
+                    "value": {
+                      "code": "PERMISSION_DENIED",
+                      "message": "API 密钥未启用或缺少所需权限。"
+                    }
+                  },
+                  "APK_NOT_ALLOWED": {
+                    "summary": "APK 缺少签名证书",
+                    "value": {
+                      "code": "APK_NOT_ALLOWED",
+                      "message": "APK 缺少已校验的签名证书。"
+                    }
+                  },
+                  "PROTECTED_PACKAGE": {
+                    "summary": "应用受保护",
+                    "value": {
+                      "code": "PROTECTED_PACKAGE",
+                      "message": "此 API 禁止安装或覆盖同屏元素服务和手机执行器。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "记录不存在、编号无效，或记录不属于当前密钥。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "NOT_FOUND": {
+                    "summary": "记录不存在",
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "记录不存在。"
+                    }
+                  },
+                  "APK_NOT_FOUND": {
+                    "summary": "APK 不存在",
+                    "value": {
+                      "code": "APK_NOT_FOUND",
+                      "message": "找不到该上传 APK。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v3/apk-install-tasks": {
+      "post": {
+        "tags": [
+          "APK 管理"
+        ],
+        "summary": "提交安装任务",
+        "operationId": "createInstallTask",
+        "description": "提交单个已审核的独立 APK 或安装集合。需「提交安装任务」权限、启用对应的全局命令开关，并选中密钥的「APK 安装方式」。已配置回调时，任务终态发送 `installation.batch.completed`。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApkInstallTaskRequest"
+              },
+              "examples": {
+                "single": {
+                  "summary": "安装单个 APK",
+                  "value": {
+                    "deviceIds": [
+                      "device-01"
+                    ],
+                    "apkId": "apk-01",
+                    "mode": "install-or-update"
+                  }
+                },
+                "split": {
+                  "summary": "安装应用的拆分 APK",
+                  "value": {
+                    "deviceIds": [
+                      "device-01"
+                    ],
+                    "apkSetId": "apk-set-01",
+                    "command": "install-multiple",
+                    "mode": "install-or-update"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "安装任务已受理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApkInstallTaskDetail"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "安装任务地址。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "幂等键、JSON 或安装参数无效。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "IDEMPOTENCY_KEY_REQUIRED": {
+                    "summary": "缺少有效幂等键",
+                    "value": {
+                      "code": "IDEMPOTENCY_KEY_REQUIRED",
+                      "message": "请提供有效的 Idempotency-Key。"
+                    }
+                  },
+                  "INVALID_BATCH": {
+                    "summary": "批次参数无效",
+                    "value": {
+                      "code": "INVALID_BATCH",
+                      "message": "请选择 APK、安装模式及 1 至 50 台已登记设备。"
+                    }
+                  },
+                  "INVALID_JSON": {
+                    "summary": "JSON 无效",
+                    "value": {
+                      "code": "INVALID_JSON",
+                      "message": "请提供请求参数。"
+                    }
+                  },
+                  "INVALID_REQUEST": {
+                    "summary": "请求无效",
+                    "value": {
+                      "code": "INVALID_REQUEST",
+                      "message": "请求内容格式错误或超出限制。"
+                    }
+                  },
+                  "INVALID_IDEMPOTENCY_KEY": {
+                    "summary": "幂等键无效",
+                    "value": {
+                      "code": "INVALID_IDEMPOTENCY_KEY",
+                      "message": "请求编号或幂等键为空或超出长度。"
+                    }
+                  },
+                  "INVALID_DEVICE_IDS": {
+                    "summary": "设备编号无效",
+                    "value": {
+                      "code": "INVALID_DEVICE_IDS",
+                      "message": "请提供 1 至 50 个有效的设备 ID。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "权限、HTTPS 或授权范围不满足。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "FORBIDDEN": {
+                    "summary": "无接口权限",
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "此 API Key 无权调用该接口。"
+                    }
+                  },
+                  "HTTPS_REQUIRED": {
+                    "summary": "仅限 HTTPS",
+                    "value": {
+                      "code": "HTTPS_REQUIRED",
+                      "message": "此 API Key 仅允许 HTTPS。"
+                    }
+                  },
+                  "PERMISSION_DENIED": {
+                    "summary": "权限不足",
+                    "value": {
+                      "code": "PERMISSION_DENIED",
+                      "message": "API 密钥未启用或缺少所需权限。"
+                    }
+                  },
+                  "KEY_ACTIVATION_CHANGED": {
+                    "summary": "密钥授权状态变化",
+                    "value": {
+                      "code": "KEY_ACTIVATION_CHANGED",
+                      "message": "API 密钥曾停用或撤销，未发送安装命令。"
+                    }
+                  },
+                  "APK_NOT_ALLOWED": {
+                    "summary": "APK 缺少签名证书",
+                    "value": {
+                      "code": "APK_NOT_ALLOWED",
+                      "message": "APK 缺少已校验的签名证书。"
+                    }
+                  },
+                  "PROTECTED_PACKAGE": {
+                    "summary": "应用受保护",
+                    "value": {
+                      "code": "PROTECTED_PACKAGE",
+                      "message": "此 API 禁止安装或覆盖同屏元素服务和手机执行器。"
+                    }
+                  },
+                  "DEVICE_NOT_ALLOWED": {
+                    "summary": "设备未获授权",
+                    "value": {
+                      "code": "DEVICE_NOT_ALLOWED",
+                      "message": "设备未登记、已停用或不在调用方授权范围。"
+                    }
+                  },
+                  "COMMAND_NOT_ALLOWED": {
+                    "summary": "未获安装方式授权",
+                    "value": {
+                      "code": "COMMAND_NOT_ALLOWED",
+                      "message": "该 API 密钥未获授权使用此 APK 安装方式。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "找不到提交参数指定的 APK。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "APK_NOT_FOUND": {
+                    "summary": "APK 不存在",
+                    "value": {
+                      "code": "APK_NOT_FOUND",
+                      "message": "找不到该上传 APK。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "幂等冲突，或设备身份、APK 校验失败。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "IDEMPOTENCY_CONFLICT": {
+                    "summary": "幂等参数冲突",
+                    "value": {
+                      "code": "IDEMPOTENCY_CONFLICT",
+                      "message": "该幂等键已用于其他安装参数。"
+                    }
+                  },
+                  "DEVICE_IDENTITY_UNVERIFIED": {
+                    "summary": "设备身份待确认",
+                    "value": {
+                      "code": "DEVICE_IDENTITY_UNVERIFIED",
+                      "message": "设备尚未建立已登记身份，请从桌面确认连接。"
+                    }
+                  },
+                  "APK_ARTIFACT_UNAVAILABLE": {
+                    "summary": "APK 文件不可用",
+                    "value": {
+                      "code": "APK_ARTIFACT_UNAVAILABLE",
+                      "message": "已审核 APK 文件不可用。"
+                    }
+                  },
+                  "APK_INTEGRITY_MISMATCH": {
+                    "summary": "APK 完整性校验失败",
+                    "value": {
+                      "code": "APK_INTEGRITY_MISMATCH",
+                      "message": "已审核 APK 文件的大小或哈希发生变化。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "JSON 请求体超过配置上限。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "REQUEST_TOO_LARGE": {
+                    "summary": "请求体超限",
+                    "value": {
+                      "code": "REQUEST_TOO_LARGE",
+                      "message": "请求 JSON 超过大小限制。"
+                    }
+                  },
+                  "INVALID_REQUEST": {
+                    "summary": "请求无效",
+                    "value": {
+                      "code": "INVALID_REQUEST",
+                      "message": "请求内容无法读取或超出大小限制。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "请使用 application/json 请求体。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "JSON_REQUIRED": {
+                    "summary": "需要 JSON 请求体",
+                    "value": {
+                      "code": "JSON_REQUIRED",
+                      "message": "请使用 application/json。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "description": "服务或依赖暂不可用。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "SERVICE_UNAVAILABLE": {
+                    "summary": "服务不可用",
+                    "value": {
+                      "code": "SERVICE_UNAVAILABLE",
+                      "message": "API 服务暂不可用。"
+                    }
+                  },
+                  "ADB_UNAVAILABLE": {
+                    "summary": "ADB 不可用",
+                    "value": {
+                      "code": "ADB_UNAVAILABLE",
+                      "message": "本机 ADB 不可用。"
+                    }
+                  },
+                  "APK_STORAGE_UNAVAILABLE": {
+                    "summary": "存储不可用",
+                    "value": {
+                      "code": "APK_STORAGE_UNAVAILABLE",
+                      "message": "APK 私有目录不可用。"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "APK 管理"
+        ],
+        "summary": "查询安装任务",
+        "operationId": "listInstallTasks",
+        "description": "需「查询安装任务」权限。分页查看本密钥的授权安装任务。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "安装任务列表。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApkInstallTaskPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidPage"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "权限、HTTPS 或授权范围不满足。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "FORBIDDEN": {
+                    "summary": "无接口权限",
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "此 API Key 无权调用该接口。"
+                    }
+                  },
+                  "HTTPS_REQUIRED": {
+                    "summary": "仅限 HTTPS",
+                    "value": {
+                      "code": "HTTPS_REQUIRED",
+                      "message": "此 API Key 仅允许 HTTPS。"
+                    }
+                  },
+                  "PERMISSION_DENIED": {
+                    "summary": "权限不足",
+                    "value": {
+                      "code": "PERMISSION_DENIED",
+                      "message": "API 密钥未启用或缺少所需权限。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v3/apk-install-tasks/{taskId}": {
+      "get": {
+        "tags": [
+          "APK 管理"
+        ],
+        "summary": "查询安装详情",
+        "operationId": "getInstallTask",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TaskId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "安装状态、进度和目标设备。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApkInstallTaskDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "密钥缺失或失效。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "接口未授权、命令未启用或设备超出范围。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "指定资源不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "超出请求或任务配额。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务处理失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "服务、任务队列或流连接暂不可用。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "需「查询安装详情」权限。查看本密钥的安装状态、数量和目标设备。"
+      }
+    },
+    "/api/v3/apk-install-tasks/{taskId}/cancel": {
+      "post": {
+        "tags": [
+          "APK 管理"
+        ],
+        "summary": "取消安装任务",
+        "operationId": "cancelInstallTask",
+        "description": "需「取消安装任务」权限。取消尚未发送的安装。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TaskId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "取消请求处理后的安装任务。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApkInstallTaskDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "密钥缺失或失效。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "接口未授权、命令未启用或设备超出范围。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "指定资源不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "超出请求或任务配额。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务处理失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "服务、任务队列或流连接暂不可用。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v3/apk-install-tasks/{taskId}/results": {
+      "get": {
+        "tags": [
+          "APK 管理"
+        ],
+        "summary": "查询安装结果",
+        "operationId": "listInstallTaskResults",
+        "description": "需「查询安装结果」权限。分页查看逐台安装结果。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TaskId"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "逐台结果页。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApkInstallResultPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数格式或取值无效。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "密钥缺失或失效。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "接口未授权、命令未启用或设备超出范围。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "指定资源不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "超出请求或任务配额。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务处理失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "服务、任务队列或流连接暂不可用。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v3/apk-install-tasks/{taskId}/devices/{deviceId}/verify": {
+      "post": {
+        "tags": [
+          "APK 管理"
+        ],
+        "summary": "核实设备安装",
+        "operationId": "verifyInstallDevice",
+        "description": "需「核实设备安装」权限。核对指定设备上的版本、签名和文件摘要。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TaskId"
+          },
+          {
+            "$ref": "#/components/parameters/DeviceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "核实完成，未安装时 installed 为 false。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstallationVerification"
+                },
+                "example": {
+                  "taskId": "33333333333333333333333333333333",
+                  "deviceId": "11111111111111111111111111111111",
+                  "installed": true,
+                  "packageName": "org.example.sample",
+                  "versionCode": 17,
+                  "versionName": "1.7.0",
+                  "signerSha256Digests": [
+                    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                  ],
+                  "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "matchesArtifact": true,
+                  "pendingConfirmation": false
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "权限、HTTPS 或授权范围不满足。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "FORBIDDEN": {
+                    "summary": "无接口权限",
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "此 API Key 无权调用该接口。"
+                    }
+                  },
+                  "HTTPS_REQUIRED": {
+                    "summary": "仅限 HTTPS",
+                    "value": {
+                      "code": "HTTPS_REQUIRED",
+                      "message": "此 API Key 仅允许 HTTPS。"
+                    }
+                  },
+                  "PERMISSION_DENIED": {
+                    "summary": "权限不足",
+                    "value": {
+                      "code": "PERMISSION_DENIED",
+                      "message": "API 密钥未启用或缺少所需权限。"
+                    }
+                  },
+                  "DEVICE_NOT_ALLOWED": {
+                    "summary": "设备未获授权",
+                    "value": {
+                      "code": "DEVICE_NOT_ALLOWED",
+                      "message": "设备未登记、已停用或不在调用方授权范围。"
+                    }
+                  },
+                  "APK_NOT_ALLOWED": {
+                    "summary": "APK 缺少签名证书",
+                    "value": {
+                      "code": "APK_NOT_ALLOWED",
+                      "message": "APK 缺少已校验的签名证书。"
+                    }
+                  },
+                  "PROTECTED_PACKAGE": {
+                    "summary": "应用受保护",
+                    "value": {
+                      "code": "PROTECTED_PACKAGE",
+                      "message": "此 API 禁止安装或覆盖同屏元素服务和手机执行器。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "记录不存在、编号无效，或记录不属于当前密钥。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "NOT_FOUND": {
+                    "summary": "记录不存在",
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "记录不存在。"
+                    }
+                  },
+                  "BATCH_NOT_FOUND": {
+                    "summary": "批次不存在",
+                    "value": {
+                      "code": "BATCH_NOT_FOUND",
+                      "message": "找不到该批次。"
+                    }
+                  },
+                  "BATCH_DEVICE_NOT_FOUND": {
+                    "summary": "设备不在批次内",
+                    "value": {
+                      "code": "BATCH_DEVICE_NOT_FOUND",
+                      "message": "批次中没有该设备。"
+                    }
+                  },
+                  "APK_NOT_FOUND": {
+                    "summary": "APK 不存在",
+                    "value": {
+                      "code": "APK_NOT_FOUND",
+                      "message": "找不到该上传 APK。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "设备忙、身份或用户未确认，或核实环境变化。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "DEVICE_BUSY": {
+                    "summary": "设备忙",
+                    "value": {
+                      "code": "DEVICE_BUSY",
+                      "message": "设备正在执行其他操作。"
+                    }
+                  },
+                  "DEVICE_IDENTITY_UNVERIFIED": {
+                    "summary": "设备身份待确认",
+                    "value": {
+                      "code": "DEVICE_IDENTITY_UNVERIFIED",
+                      "message": "设备尚未建立已登记身份，请从桌面确认连接。"
+                    }
+                  },
+                  "VERIFICATION_USER_UNKNOWN": {
+                    "summary": "安装用户缺失",
+                    "value": {
+                      "code": "VERIFICATION_USER_UNKNOWN",
+                      "message": "该记录没有已发送安装命令的 Android 用户，无法核实。"
+                    }
+                  },
+                  "ANDROID_USER_CHANGED": {
+                    "summary": "Android 用户已变更",
+                    "value": {
+                      "code": "ANDROID_USER_CHANGED",
+                      "message": "当前 Android 用户与发送安装命令时的用户不一致，已停止操作。"
+                    }
+                  },
+                  "DEVICE_CHANGED": {
+                    "summary": "设备连接已变化",
+                    "value": {
+                      "code": "DEVICE_CHANGED",
+                      "message": "设备连接配置已变化，请重新发起操作。"
+                    }
+                  },
+                  "VERIFICATION_CHANGED": {
+                    "summary": "安装路径已变化",
+                    "value": {
+                      "code": "VERIFICATION_CHANGED",
+                      "message": "核实时安装路径发生变化，请重新核实。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "无法解析设备上的 APK 元数据或签名。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "INVALID_APK": {
+                    "summary": "APK 校验失败",
+                    "value": {
+                      "code": "INVALID_APK",
+                      "message": "APK 签名验签失败。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "description": "服务或依赖暂不可用。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "SERVICE_UNAVAILABLE": {
+                    "summary": "服务不可用",
+                    "value": {
+                      "code": "SERVICE_UNAVAILABLE",
+                      "message": "API 服务暂不可用。"
+                    }
+                  },
+                  "APK_TOOLS_UNAVAILABLE": {
+                    "summary": "验签工具不可用",
+                    "value": {
+                      "code": "APK_TOOLS_UNAVAILABLE",
+                      "message": "APK 验签环境尚未就绪，请在桌面端检查安装进度、许可或手动路径。"
+                    }
+                  },
+                  "APK_STORAGE_UNAVAILABLE": {
+                    "summary": "存储不可用",
+                    "value": {
+                      "code": "APK_STORAGE_UNAVAILABLE",
+                      "message": "APK 私有目录不可用。"
+                    }
+                  },
+                  "VERIFICATION_TIMEOUT": {
+                    "summary": "核实超时",
+                    "value": {
+                      "code": "VERIFICATION_TIMEOUT",
+                      "message": "读取设备上的 APK 超时，请稍后核实。"
+                    }
+                  },
+                  "VERIFICATION_FAILED": {
+                    "summary": "核实失败",
+                    "value": {
+                      "code": "VERIFICATION_FAILED",
+                      "message": "无法读取已安装应用，请检查设备连接后重新核实。"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v3/adb/command-rules": {
+      "get": {
+        "tags": [
+          "延时 ADB 命令"
+        ],
+        "summary": "查询 ADB 命令规则",
+        "operationId": "listAdbCommands",
+        "description": "需「查询 ADB 命令规则」权限。列出当前密钥可即时或延时调用且全局启用的一级命令。",
+        "responses": {
+          "200": {
+            "description": "可用 ADB 命令目录。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdbCommandList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "密钥缺失或失效。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "接口未授权、命令未启用或设备超出范围。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "超出请求或任务配额。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务处理失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "服务、任务队列或流连接暂不可用。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v3/adb/tasks": {
+      "post": {
+        "tags": [
+          "延时 ADB 命令"
+        ],
+        "summary": "提交延时 ADB 任务",
+        "operationId": "createAdbTask",
+        "description": "提交延时 ADB 任务，202 返回任务编号。安装和卸载使用 APK 管理接口。已配置回调时，任务终态发送 `adb.task.completed`。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdbCommandRequest"
+              },
+              "examples": {
+                "deviceModel": {
+                  "summary": "查询设备型号",
+                  "value": {
+                    "deviceIds": [
+                      "device-01",
+                      "device-02"
+                    ],
+                    "adbArgs": [
+                      "shell",
+                      "getprop",
+                      "ro.product.model"
+                    ]
+                  }
+                },
+                "deviceState": {
+                  "summary": "查询连接状态",
+                  "value": {
+                    "deviceIds": [
+                      "device-01"
+                    ],
+                    "adbArgs": [
+                      "get-state"
+                    ]
+                  }
+                },
+                "push": {
+                  "summary": "推送已上传文本",
+                  "value": {
+                    "deviceIds": [
+                      "device-01"
+                    ],
+                    "adbArgs": [
+                      "push",
+                      "0123456789abcdef0123456789abcdef"
+                    ]
+                  }
+                },
+                "pull": {
+                  "summary": "获取设备工作区文件",
+                  "value": {
+                    "deviceIds": [
+                      "device-01"
+                    ],
+                    "adbArgs": [
+                      "pull",
+                      "report.txt"
+                    ]
+                  }
+                },
+                "waitFor": {
+                  "summary": "等待登记设备在线",
+                  "value": {
+                    "deviceIds": [
+                      "device-01"
+                    ],
+                    "adbArgs": [
+                      "wait-for",
+                      "device"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "任务已受理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdbTaskTicket"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "ADB 任务查询地址。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数格式或取值无效。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "密钥缺失或失效。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "接口未授权、命令未启用或设备超出范围。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "DEDICATED_ENDPOINT_REQUIRED": {
+                    "summary": "请使用 APK 专用接口",
+                    "value": {
+                      "code": "DEDICATED_ENDPOINT_REQUIRED",
+                      "message": "安装和卸载须使用 APK 管理下的专用接口。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "指定资源不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "幂等键已用于不同请求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "IDEMPOTENCY_CONFLICT": {
+                    "summary": "幂等键冲突",
+                    "value": {
+                      "code": "IDEMPOTENCY_CONFLICT",
+                      "message": "该幂等键已用于不同的 ADB 请求。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求超过大小上限。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "请求格式不受支持。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "超出请求或任务配额。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务处理失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "服务、任务队列或流连接暂不可用。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v3/adb/tasks/{taskId}": {
+      "get": {
+        "tags": [
+          "延时 ADB 命令"
+        ],
+        "summary": "查询 ADB 任务结果",
+        "operationId": "getAdbTask",
+        "description": "需「查询 ADB 任务结果」权限和设备授权。可查询本密钥的即时及延时 ADB 任务。APK 任务有各自的查询地址。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TaskId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "任务状态和逐台结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdbTask"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "密钥缺失或失效。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "接口未授权、命令未启用或设备超出范围。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "指定资源不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "超出请求或任务配额。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务处理失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "服务、任务队列或流连接暂不可用。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v3/adb/instant": {
+      "post": {
+        "tags": [
+          "即时 ADB 命令"
+        ],
+        "summary": "执行即时 ADB",
+        "operationId": "createInstantAdbTask",
+        "description": "需「执行即时 ADB」接口权限和命令即时授权。SSE 推送受理、逐台摘要与结束事件，断线后任务继续。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdbCommandRequest"
+              },
+              "examples": {
+                "deviceModel": {
+                  "summary": "查询设备型号",
+                  "value": {
+                    "deviceIds": [
+                      "device-01",
+                      "device-02"
+                    ],
+                    "adbArgs": [
+                      "shell",
+                      "getprop",
+                      "ro.product.model"
+                    ]
+                  }
+                },
+                "deviceState": {
+                  "summary": "查询连接状态",
+                  "value": {
+                    "deviceIds": [
+                      "device-01"
+                    ],
+                    "adbArgs": [
+                      "get-state"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "UTF-8 服务端事件流。每 15 秒可收到心跳注释，最多等待 5 分钟。流中断时可收到 stream.error，已有 taskId 可通过 GET /api/v3/adb/tasks/{taskId} 查询结果。",
+            "headers": {
+              "X-Accel-Buffering": {
+                "description": "no 表示禁用反向代理缓冲。",
+                "schema": { "type": "string", "enum": ["no"] }
+              }
+            },
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "examples": {
+                  "completed": {
+                    "summary": "任务结束",
+                    "value": "event: task.accepted\ndata: {\"taskId\":\"task-01\",\"command\":\"shell\",\"status\":\"queued\",\"requestId\":\"request-01\",\"createdAt\":\"2026-12-02T08:00:00Z\"}\n\nevent: device.completed\ndata: {\"taskId\":\"task-01\",\"deviceId\":\"device-01\",\"deviceName\":\"示例设备\",\"status\":\"succeeded\",\"exitCode\":0,\"durationMs\":51,\"outputTruncated\":false}\n\nevent: task.completed\ndata: {\"taskId\":\"task-01\",\"status\":\"completed\",\"counts\":{\"total\":1,\"succeeded\":1,\"failed\":0,\"skipped\":0,\"unknown\":0,\"cancelled\":0}}\n\n"
+                  },
+                  "streamTimeout": {
+                    "summary": "心跳与流超时",
+                    "value": ": heartbeat\n\nevent: stream.error\ndata: {\"taskId\":\"task-01\",\"code\":\"STREAM_TIMEOUT\",\"message\":\"结果流已达到等待时限，请通过任务接口查询。\"}\n\n"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数格式或取值无效。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "密钥缺失或失效。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "接口未授权、命令未启用或设备超出范围。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "DEDICATED_ENDPOINT_REQUIRED": {
+                    "summary": "请使用 APK 专用接口",
+                    "value": {
+                      "code": "DEDICATED_ENDPOINT_REQUIRED",
+                      "message": "安装和卸载须使用 APK 管理下的专用接口。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "指定资源不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "幂等键已用于不同请求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "IDEMPOTENCY_CONFLICT": {
+                    "summary": "幂等键冲突",
+                    "value": {
+                      "code": "IDEMPOTENCY_CONFLICT",
+                      "message": "该幂等键已用于不同的 ADB 请求。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求超过大小上限。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "请求格式不受支持。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "超出请求或任务配额。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务处理失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "服务、任务队列或流连接暂不可用。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v3/devices/connection-tasks": {
+      "post": {
+        "operationId": "createDeviceConnectionTask",
+        "tags": [
+          "设备管理"
+        ],
+        "summary": "提交设备连接任务",
+        "description": "对已登记设备提交 connect、disconnect 或 reconnect。断开和重连限经核实的 Wi-Fi 设备。已配置回调时，任务终态发送 `device.connection.completed`。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdbCommandRequest"
+              },
+              "example": {
+                "deviceIds": [
+                  "device-01"
+                ],
+                "adbArgs": [
+                  "reconnect"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "任务已受理，Location 为 ADB 任务查询地址。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdbTaskTicket"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "$ref": "#/components/headers/Location"
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数无效。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "设备、任务或文件不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "资源状态或幂等键冲突。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/v3/adb/navigation-tasks": {
+      "post": {
+        "operationId": "createDeviceNavigationTask",
+        "tags": [
+          "设备管理"
+        ],
+        "summary": "提交设备导航任务",
+        "description": "对授权设备执行固定的 HOME、BACK 或 WAKEUP 按键，需要 shell 延时授权。已配置回调时，任务终态发送 `device.navigation.completed`。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdbCommandRequest"
+              },
+              "example": {
+                "deviceIds": [
+                  "device-01"
+                ],
+                "adbArgs": [
+                  "shell",
+                  "input",
+                  "keyevent",
+                  "KEYCODE_HOME"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "任务已受理，Location 为 ADB 任务查询地址。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdbTaskTicket"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "$ref": "#/components/headers/Location"
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数无效。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "设备、任务或文件不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "资源状态或幂等键冲突。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/v3/app-uninstall-tasks": {
+      "post": {
+        "operationId": "createUninstallTask",
+        "tags": [
+          "APK 管理"
+        ],
+        "summary": "提交应用卸载任务",
+        "description": "需「提交应用卸载任务」权限并全局启用 uninstall。使用 -k 保留应用数据。卸载任务使用独立幂等键作用域。受保护应用和执行器优先设备按策略处理。已配置回调时，任务终态发送 `application.uninstall.completed`。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApkUninstallTaskRequest"
+              },
+              "example": {
+                "deviceIds": [
+                  "device-01"
+                ],
+                "adbArgs": [
+                  "uninstall",
+                  "-k",
+                  "com.example.app"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "卸载任务已受理，按 Location 查询结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApkUninstallTaskTicket"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "卸载任务查询地址 /api/v3/app-uninstall-tasks/{taskId}。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数无效。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "设备、任务或文件不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "资源状态或幂等键冲突。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/v3/app-uninstall-tasks/{taskId}": {
+      "get": {
+        "operationId": "getUninstallTask",
+        "tags": [
+          "APK 管理"
+        ],
+        "summary": "查询卸载任务结果",
+        "description": "需「查询卸载任务结果」权限和设备授权。查询本密钥的卸载任务状态和逐台结果。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TaskId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "卸载任务状态和逐台结果。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApkUninstallTask"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "该编号没有可查询的卸载任务。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v3/adb/diagnostic-tasks": {
+      "post": {
+        "operationId": "collectAdbDiagnostics",
+        "tags": [
+          "文件与诊断"
+        ],
+        "summary": "采集 ADB 诊断",
+        "description": "采集最多 200 行受限日志或获取 Android 诊断摘要。下载脱敏结果需要「下载 ADB 文件」权限。已配置回调时，任务终态发送 `adb.diagnostic.completed`。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdbCommandRequest"
+              },
+              "example": {
+                "deviceIds": [
+                  "device-01"
+                ],
+                "adbArgs": [
+                  "logcat",
+                  "100"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "任务已受理，Location 为 ADB 任务查询地址。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdbTaskTicket"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "$ref": "#/components/headers/Location"
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数无效。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "设备、任务或文件不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "资源状态或幂等键冲突。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/v3/apk-sets": {
+      "post": {
+        "operationId": "createApkSet",
+        "tags": [
+          "APK 管理"
+        ],
+        "summary": "创建 APK 安装集合",
+        "description": "校验同应用拆分组件的包名、版本和签名集合，或校验多应用集合中每个成员为不同的完整 APK。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApkSetRequest"
+              },
+              "example": {
+                "kind": "split",
+                "apkIds": [
+                  "apk-base",
+                  "apk-split"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "APK 集合已创建。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApkSet"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数无效。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "设备、任务或文件不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "资源状态或幂等键冲突。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "APK 集合总大小超过 2 GiB。"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v3/adb/files": {
+      "post": {
+        "operationId": "uploadTransferFile",
+        "tags": [
+          "文件与诊断"
+        ],
+        "summary": "上传 ADB 传输文件",
+        "description": "上传一个 UTF-8 文本、JSON 或 CSV 文件，最多 16 MiB。返回可供 push 引用的文件编号。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "title": "传输文件",
+                    "x-max-file-size-bytes": 16777216
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "文件已保存。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdbFile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数无效。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "设备、任务或文件不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "资源状态或幂等键冲突。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "文件超过 16 MiB。"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v3/adb/files/{fileId}": {
+      "get": {
+        "operationId": "downloadAdbFile",
+        "tags": [
+          "文件与诊断"
+        ],
+        "summary": "下载 ADB 文件",
+        "description": "下载当前密钥持有的文件或诊断产物。设备生成的文件还要求当前密钥有权访问来源设备。",
+        "responses": {
+          "200": {
+            "description": "文件附件。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            },
+            "headers": {
+              "Content-Disposition": {
+                "description": "下载附件的文件名。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数无效。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "设备、任务或文件不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "资源状态或幂等键冲突。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "fileId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            },
+            "description": "文件编号。"
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "BearerApiKey": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "API Key",
+        "description": "请求头使用 Authorization: Bearer <API Key>。"
+      }
+    },
+    "parameters": {
+      "DeviceGroup": {
+        "name": "group",
+        "in": "query",
+        "required": false,
+        "description": "完整分组名，区分大小写。仅允许一个值且不含控制字符。省略时查询所有授权分组。",
+        "schema": {
+          "title": "设备分组",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "example": "验收组"
+      },
+      "Limit": {
+        "name": "limit",
+        "in": "query",
+        "required": false,
+        "description": "每页上限，1 至 100，默认 50。",
+        "schema": {
+          "title": "每页上限",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 50
+        },
+        "example": 50
+      },
+      "Offset": {
+        "name": "offset",
+        "in": "query",
+        "required": false,
+        "description": "跳过的记录数，0 至 100000，默认 0。",
+        "schema": {
+          "title": "分页偏移",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000,
+          "default": 0
+        },
+        "example": 0
+      },
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "新任务使用新值，同一请求重试时沿用原值。限 1 至 128 个英文字母、数字或 ._-。",
+        "schema": {
+          "title": "幂等键",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9._-]+$"
+        },
+        "example": "install-demo-001"
+      },
+      "ApkId": {
+        "name": "apkId",
+        "in": "path",
+        "required": true,
+        "description": "APK 上传返回的编号。",
+        "schema": {
+          "title": "APK 编号",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "example": "22222222222222222222222222222222"
+      },
+      "DeviceId": {
+        "name": "deviceId",
+        "in": "path",
+        "required": true,
+        "description": "批次内的设备编号。",
+        "schema": {
+          "title": "设备编号",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "example": "11111111111111111111111111111111"
+      },
+      "TaskId": {
+        "name": "taskId",
+        "in": "path",
+        "required": true,
+        "description": "提交任务返回的编号。",
+        "schema": {
+          "type": "string",
+          "description": "任务编号。",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[A-Za-z0-9_-]+$",
+          "title": "任务编号"
+        }
+      },
+      "CallbackEventId": {
+        "name": "X-Mirror-Event-Id",
+        "in": "header",
+        "required": true,
+        "description": "等于批次编号或任务编号，可用于去重。",
+        "schema": {
+          "title": "事件编号",
+          "type": "string"
+        },
+        "example": "33333333333333333333333333333333"
+      },
+      "CallbackTimestamp": {
+        "name": "X-Mirror-Timestamp",
+        "in": "header",
+        "required": true,
+        "description": "发送时间，Unix 秒的十进制字符串。",
+        "schema": {
+          "title": "发送时间戳",
+          "type": "string",
+          "pattern": "^[0-9]+$"
+        }
+      },
+      "CallbackSignature": {
+        "name": "X-Mirror-Signature",
+        "in": "header",
+        "required": true,
+        "description": "使用 Base64URL 解码的回调签名密钥，对 UTF-8 编码的 timestamp.原始请求正文计算 HMAC-SHA-256。结果为 sha256= 加 64 位小写十六进制摘要。",
+        "schema": {
+          "title": "回调签名",
+          "type": "string",
+          "pattern": "^sha256=[0-9a-f]{64}$"
+        }
+      }
+    },
+    "headers": {
+      "RequestId": {
+        "description": "请求编号，用于关联日志。",
+        "schema": {
+          "title": "请求编号",
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "example": "55555555555555555555555555555555"
+      },
+      "CacheControl": {
+        "description": "禁止客户端和代理缓存响应。",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "no-store"
+          ]
+        }
+      },
+      "Location": {
+        "description": "资源查询相对路径。",
+        "schema": {
+          "title": "资源查询地址",
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "Unauthorized": {
+        "description": "密钥缺失、无效、停用、撤销或过期。",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          },
+          "WWW-Authenticate": {
+            "description": "服务端要求使用 Bearer API Key。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "Bearer"
+              ]
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "UNAUTHORIZED": {
+                "summary": "密钥无效",
+                "value": {
+                  "code": "UNAUTHORIZED",
+                  "message": "API Key 无效、已停用或已过期。"
+                }
+              }
+            }
+          }
+        }
+      },
+      "HttpsRequired": {
+        "description": "此 API Key 仅允许通过 HTTPS 调用。",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "HTTPS_REQUIRED": {
+                "summary": "仅限 HTTPS",
+                "value": {
+                  "code": "HTTPS_REQUIRED",
+                  "message": "此 API Key 仅允许 HTTPS。"
+                }
+              }
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "缺少接口权限，或密钥要求使用 HTTPS。",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "FORBIDDEN": {
+                "summary": "无接口权限",
+                "value": {
+                  "code": "FORBIDDEN",
+                  "message": "此 API Key 无权调用该接口。"
+                }
+              },
+              "HTTPS_REQUIRED": {
+                "summary": "仅限 HTTPS",
+                "value": {
+                  "code": "HTTPS_REQUIRED",
+                  "message": "此 API Key 仅允许 HTTPS。"
+                }
+              }
+            }
+          }
+        }
+      },
+      "InvalidPage": {
+        "description": "分页参数格式错误、重复或超出允许范围。",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "INVALID_QUERY": {
+                "summary": "查询参数无效",
+                "value": {
+                  "code": "INVALID_QUERY",
+                  "message": "分页参数超出允许范围。"
+                }
+              }
+            }
+          }
+        }
+      },
+      "RateLimited": {
+        "description": "请求并发已达上限。",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "TOO_MANY_REQUESTS": {
+                "summary": "请求过多",
+                "value": {
+                  "code": "TOO_MANY_REQUESTS",
+                  "message": "请求过多，请稍后重试。"
+                }
+              }
+            }
+          }
+        }
+      },
+      "InternalError": {
+        "description": "服务处理请求时发生内部错误。",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "INTERNAL_ERROR": {
+                "summary": "服务内部错误",
+                "value": {
+                  "code": "INTERNAL_ERROR",
+                  "message": "处理请求时发生内部错误。"
+                }
+              }
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "服务暂不可用。",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "SERVICE_UNAVAILABLE": {
+                "summary": "服务不可用",
+                "value": {
+                  "code": "SERVICE_UNAVAILABLE",
+                  "message": "API 服务暂不可用。"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "title": "错误响应",
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "title": "错误代码",
+            "type": "string",
+            "description": "用于程序判断的稳定错误标识，使用英文大写字母、数字和下划线。",
+            "pattern": "^[A-Z][A-Z0-9_]*$"
+          },
+          "message": {
+            "title": "错误说明",
+            "type": "string",
+            "description": "面向调用方的中文说明。"
+          }
+        }
+      },
+      "Health": {
+        "title": "健康检查结果",
+        "type": "object",
+        "required": [
+          "status",
+          "version"
+        ],
+        "properties": {
+          "status": {
+            "title": "服务状态",
+            "type": "string",
+            "description": "当前服务能够正常处理已认证请求。",
+            "enum": [
+              "ok"
+            ]
+          },
+          "version": {
+            "title": "接口版本",
+            "type": "string",
+            "description": "当前 HTTP API 版本。",
+            "enum": [
+              "v3"
+            ]
+          }
+        }
+      },
+      "Device": {
+        "title": "设备信息",
+        "type": "object",
+        "required": [
+          "deviceId",
+          "name",
+          "group",
+          "enabled",
+          "connectionStatus",
+          "executorPriority",
+          "pendingConfirmation"
+        ],
+        "properties": {
+          "deviceId": {
+            "title": "设备编号",
+            "type": "string",
+            "description": "设备接口返回的编号，用于提交任务和核实。",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "name": {
+            "title": "设备名称",
+            "type": "string",
+            "description": "设备在同屏控制台中的显示名称。"
+          },
+          "group": {
+            "title": "设备分组",
+            "type": "string",
+            "description": "设备所属分组，未分组时为空字符串。"
+          },
+          "enabled": {
+            "title": "是否启用",
+            "type": "boolean",
+            "description": "该设备是否在桌面端启用。"
+          },
+          "connectionStatus": {
+            "title": "连接状态",
+            "type": "string",
+            "description": "online 为在线，offline 为离线，disabled 为已停用，unknown 为本机暂时无法判断。",
+            "enum": [
+              "online",
+              "offline",
+              "disabled",
+              "unknown"
+            ]
+          },
+          "executorPriority": {
+            "title": "是否优先交给手机执行器",
+            "type": "boolean",
+            "description": "为 true 时该设备的批量安装任务会跳过。"
+          },
+          "pendingConfirmation": {
+            "title": "是否有待核实操作",
+            "type": "boolean",
+            "description": "为 true 表示设备存在需要在桌面端核实的操作。"
+          }
+        }
+      },
+      "DeviceList": {
+        "title": "设备列表",
+        "type": "object",
+        "required": [
+          "devices"
+        ],
+        "properties": {
+          "devices": {
+            "title": "授权设备",
+            "type": "array",
+            "description": "符合当前密钥设备范围和分组条件的设备。",
+            "items": {
+              "$ref": "#/components/schemas/Device"
+            }
+          }
+        }
+      },
+      "Apk": {
+        "title": "APK 信息",
+        "type": "object",
+        "required": [
+          "apkId",
+          "fileName",
+          "packageName",
+          "versionCode",
+          "versionName",
+          "sha256",
+          "signerSha256Digests",
+          "sizeBytes",
+          "createdAt",
+          "uploadedBy"
+        ],
+        "properties": {
+          "apkId": {
+            "title": "APK 编号",
+            "type": "string",
+            "description": "上传审核后返回的 APK 编号。",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "fileName": {
+            "title": "文件名",
+            "type": "string",
+            "description": "上传时的 APK 文件名。"
+          },
+          "packageName": {
+            "title": "应用包名",
+            "type": "string",
+            "description": "从 APK 清单读取的 Android 应用包名。"
+          },
+          "versionCode": {
+            "title": "版本代码",
+            "type": "integer",
+            "description": "Android 长版本代码，包含主版本号。",
+            "format": "int64",
+            "minimum": 1
+          },
+          "versionName": {
+            "title": "版本名称",
+            "type": "string",
+            "description": "APK 声明的版本名称，可能为空字符串。"
+          },
+          "sha256": {
+            "title": "文件 SHA-256 摘要",
+            "type": "string",
+            "description": "整个 APK 文件的 SHA-256 十六进制摘要。",
+            "pattern": "^[A-Fa-f0-9]{64}$"
+          },
+          "signerSha256Digests": {
+            "title": "签名证书指纹",
+            "type": "array",
+            "description": "APK 全部签名证书的 SHA-256 指纹。",
+            "items": {
+              "title": "签名证书指纹",
+              "type": "string",
+              "description": "单张签名证书的 SHA-256 十六进制指纹。",
+              "pattern": "^[A-Fa-f0-9]{64}$"
+            },
+            "minItems": 1,
+            "maxItems": 32
+          },
+          "sizeBytes": {
+            "title": "文件大小",
+            "type": "integer",
+            "description": "APK 文件大小，单位为字节。",
+            "format": "int64",
+            "minimum": 1
+          },
+          "createdAt": {
+            "title": "审核时间",
+            "type": "string",
+            "description": "审核记录的创建时间。",
+            "format": "date-time"
+          },
+          "uploadedBy": {
+            "title": "上传方密钥编号",
+            "type": "string",
+            "description": "创建这条 APK 上传记录的 API Key 编号。",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "splitName": {
+            "type": "string",
+            "nullable": true,
+            "title": "拆分组件名称"
+          },
+          "requiresSplits": {
+            "type": "boolean",
+            "title": "基础 APK 是否需要拆分组件"
+          }
+        }
+      },
+      "ApkPage": {
+        "title": "APK 分页列表",
+        "type": "object",
+        "required": [
+          "items",
+          "limit",
+          "offset"
+        ],
+        "properties": {
+          "items": {
+            "title": "APK 记录",
+            "type": "array",
+            "description": "通过验签的 APK 与组件记录。",
+            "items": {
+              "$ref": "#/components/schemas/Apk"
+            }
+          },
+          "limit": {
+            "title": "每页数量上限",
+            "type": "integer",
+            "description": "本次请求使用的分页数量上限。",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "offset": {
+            "title": "分页偏移量",
+            "type": "integer",
+            "description": "本次请求跳过的记录数。",
+            "minimum": 0,
+            "maximum": 100000
+          }
+        }
+      },
+      "BatchCounts": {
+        "title": "任务设备统计",
+        "type": "object",
+        "required": [
+          "total",
+          "queued",
+          "running",
+          "succeeded",
+          "failed",
+          "unknown",
+          "skipped",
+          "cancelled"
+        ],
+        "properties": {
+          "total": {
+            "title": "设备总数",
+            "type": "integer",
+            "description": "去重后的目标设备总数。",
+            "minimum": 0,
+            "maximum": 50
+          },
+          "queued": {
+            "title": "排队设备数",
+            "type": "integer",
+            "description": "等待处理的设备数。",
+            "minimum": 0,
+            "maximum": 50
+          },
+          "running": {
+            "title": "执行中设备数",
+            "type": "integer",
+            "description": "正在准备或执行任务的设备数。",
+            "minimum": 0,
+            "maximum": 50
+          },
+          "succeeded": {
+            "title": "成功设备数",
+            "type": "integer",
+            "description": "明确执行成功的设备数。",
+            "minimum": 0,
+            "maximum": 50
+          },
+          "failed": {
+            "title": "失败设备数",
+            "type": "integer",
+            "description": "明确失败的设备数。",
+            "minimum": 0,
+            "maximum": 50
+          },
+          "unknown": {
+            "title": "待核实设备数",
+            "type": "integer",
+            "description": "执行结果待核实的设备数。",
+            "minimum": 0,
+            "maximum": 50
+          },
+          "skipped": {
+            "title": "已跳过设备数",
+            "type": "integer",
+            "description": "因设备策略等原因跳过的设备数。",
+            "minimum": 0,
+            "maximum": 50
+          },
+          "cancelled": {
+            "title": "已取消设备数",
+            "type": "integer",
+            "description": "开始执行前已取消的设备数。",
+            "minimum": 0,
+            "maximum": 50
+          }
+        }
+      },
+      "BatchDevice": {
+        "title": "单台设备安装结果",
+        "type": "object",
+        "required": [
+          "deviceId",
+          "deviceName",
+          "status",
+          "output",
+          "exitCode",
+          "startedAt",
+          "finishedAt"
+        ],
+        "properties": {
+          "deviceId": {
+            "title": "设备编号",
+            "type": "string",
+            "description": "目标设备在同屏控制台中的编号。",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "deviceName": {
+            "title": "设备名称",
+            "type": "string",
+            "description": "创建批次时记录的设备名称。"
+          },
+          "status": {
+            "title": "设备安装状态",
+            "type": "string",
+            "description": "queued 排队、running 执行中、succeeded 成功、failed 失败、unknown 待核实、skipped 已跳过、cancelled 已取消。",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "unknown",
+              "skipped",
+              "cancelled"
+            ]
+          },
+          "output": {
+            "title": "结果说明",
+            "type": "string",
+            "description": "该设备的处理结果或失败原因，尚未产生说明时为空字符串。"
+          },
+          "exitCode": {
+            "title": "退出码",
+            "type": "integer",
+            "description": "ADB 命令的退出码，未取得时为 null。",
+            "format": "int32",
+            "nullable": true
+          },
+          "startedAt": {
+            "title": "开始时间",
+            "type": "string",
+            "description": "开始处理设备的时间，未开始时为 null。",
+            "format": "date-time",
+            "nullable": true
+          },
+          "finishedAt": {
+            "title": "结束时间",
+            "type": "string",
+            "description": "设备处理结束的时间，未结束时为 null。",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      },
+      "InstallationVerification": {
+        "title": "设备安装核实结果",
+        "type": "object",
+        "required": [
+          "taskId",
+          "deviceId",
+          "installed",
+          "packageName",
+          "versionCode",
+          "versionName",
+          "signerSha256Digests",
+          "sha256",
+          "matchesArtifact",
+          "pendingConfirmation"
+        ],
+        "properties": {
+          "taskId": {
+            "title": "任务编号",
+            "type": "string",
+            "description": "被核实的安装任务编号。",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "deviceId": {
+            "title": "设备编号",
+            "type": "string",
+            "description": "被核实的目标设备编号。",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "installed": {
+            "title": "是否已安装",
+            "type": "boolean",
+            "description": "与安装任务记录一致的 Android 用户下是否存在目标应用。"
+          },
+          "packageName": {
+            "title": "应用包名",
+            "type": "string",
+            "description": "被核实的 Android 应用包名。"
+          },
+          "versionCode": {
+            "title": "已安装版本代码",
+            "type": "integer",
+            "description": "从设备读取的版本代码，未安装时为 null。",
+            "format": "int64",
+            "minimum": 1,
+            "nullable": true
+          },
+          "versionName": {
+            "title": "已安装版本名称",
+            "type": "string",
+            "description": "从设备读取的版本名称，未安装时为 null。",
+            "nullable": true
+          },
+          "signerSha256Digests": {
+            "title": "已安装签名证书指纹",
+            "type": "array",
+            "description": "从设备读取的全部签名证书指纹，未安装时为空数组。",
+            "items": {
+              "title": "签名证书指纹",
+              "type": "string",
+              "description": "单张签名证书的 SHA-256 十六进制指纹。",
+              "pattern": "^[A-Fa-f0-9]{64}$"
+            },
+            "maxItems": 32
+          },
+          "sha256": {
+            "title": "已安装 APK 的 SHA-256 摘要",
+            "type": "string",
+            "description": "从设备读取的主 APK 文件摘要，未安装时为 null。",
+            "pattern": "^[A-Fa-f0-9]{64}$",
+            "nullable": true
+          },
+          "matchesArtifact": {
+            "title": "是否与批次 APK 一致",
+            "type": "boolean",
+            "description": "通过比较设备上的主 APK 与审核文件的 SHA-256 摘要判断。"
+          },
+          "pendingConfirmation": {
+            "title": "是否仍待人工核实",
+            "type": "boolean",
+            "description": "设备待核实状态，由桌面端清除。"
+          },
+          "packages": {
+            "type": "array",
+            "nullable": true,
+            "title": "集合逐包核实结果",
+            "items": {
+              "type": "object",
+              "properties": {
+                "packageName": {
+                  "type": "string"
+                },
+                "installed": {
+                  "type": "boolean"
+                },
+                "matchesArtifact": {
+                  "type": "boolean"
+                },
+                "expectedComponents": {
+                  "type": "integer"
+                },
+                "verifiedComponents": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        }
+      },
+      "BatchCompletedEvent": {
+        "title": "安装批次完成事件",
+        "type": "object",
+        "required": [
+          "event",
+          "batchId",
+          "status",
+          "counts"
+        ],
+        "properties": {
+          "event": {
+            "title": "事件类型",
+            "type": "string",
+            "description": "安装批次进入终态时产生的事件。",
+            "enum": [
+              "installation.batch.completed"
+            ]
+          },
+          "batchId": {
+            "title": "批次编号",
+            "type": "string",
+            "description": "已结束的安装批次编号，也是事件去重编号。",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TaskCompletionStatus"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/BatchCounts"
+          }
+        }
+      },
+      "TaskCompletionStatus": {
+        "title": "任务终态",
+        "type": "string",
+        "description": "succeeded 全部成功、partial 部分成功、failed 失败、unknown 存在待核实结果、skipped 已跳过、cancelled 已取消。",
+        "enum": [
+          "succeeded",
+          "partial",
+          "failed",
+          "unknown",
+          "skipped",
+          "cancelled"
+        ]
+      },
+      "TaskCompletedEvent": {
+        "title": "异步任务完成事件",
+        "type": "object",
+        "required": [
+          "event",
+          "taskId",
+          "status",
+          "counts"
+        ],
+        "properties": {
+          "event": {
+            "title": "事件类型",
+            "type": "string",
+            "description": "异步任务进入终态时产生的事件。"
+          },
+          "taskId": {
+            "title": "任务编号",
+            "type": "string",
+            "description": "提交接口返回的任务编号，也是事件去重编号。",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TaskCompletionStatus"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/BatchCounts"
+          }
+        }
+      },
+      "ApkInstallTaskRequest": {
+        "type": "object",
+        "required": [
+          "mode",
+          "deviceIds"
+        ],
+        "properties": {
+          "apkId": {
+            "type": "string",
+            "description": "审核通过的 APK 编号。",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "APK 编号"
+          },
+          "mode": {
+            "type": "string",
+            "description": "安装模式。",
+            "enum": [
+              "install-only",
+              "install-or-update"
+            ],
+            "title": "安装模式"
+          },
+          "deviceIds": {
+            "type": "array",
+            "description": "目标设备编号。",
+            "items": {
+              "type": "string",
+              "description": "已登记设备编号。",
+              "minLength": 1,
+              "maxLength": 80,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "minItems": 1,
+            "maxItems": 50,
+            "title": "设备编号列表"
+          },
+          "command": {
+            "type": "string",
+            "enum": [
+              "install",
+              "install-multiple",
+              "install-multi-package"
+            ],
+            "default": "install",
+            "title": "安装命令"
+          },
+          "apkSetId": {
+            "type": "string",
+            "description": "拆分或多应用安装使用的已审核集合。",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "APK 集合编号"
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "apkId"
+            ],
+            "not": {
+              "required": [
+                "apkSetId"
+              ]
+            },
+            "properties": {
+              "command": {
+                "enum": [
+                  "install"
+                ]
+              }
+            }
+          },
+          {
+            "required": [
+              "apkSetId",
+              "command"
+            ],
+            "not": {
+              "required": [
+                "apkId"
+              ]
+            },
+            "properties": {
+              "command": {
+                "enum": [
+                  "install-multiple",
+                  "install-multi-package"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "ApkUninstallTaskRequest": {
+        "title": "APK 卸载任务请求",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "deviceIds",
+          "adbArgs"
+        ],
+        "properties": {
+          "deviceIds": {
+            "type": "array",
+            "title": "设备编号",
+            "description": "已登记且授权的设备编号。",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          },
+          "adbArgs": {
+            "type": "array",
+            "title": "卸载参数",
+            "description": "传入 [\"uninstall\", \"应用包名\"]。要保留应用数据，在卸载命令和包名之间加 -k。",
+            "minItems": 2,
+            "maxItems": 3,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            }
+          }
+        }
+      },
+      "ApkInstallTask": {
+        "type": "object",
+        "required": [
+          "taskId",
+          "status",
+          "counts",
+          "requestId",
+          "apkId",
+          "packageName",
+          "mode",
+          "cancelRequested",
+          "createdAt"
+        ],
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "description": "任务编号。",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "任务编号"
+          },
+          "status": {
+            "type": "string",
+            "description": "任务状态。",
+            "title": "状态"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/BatchCounts"
+          },
+          "requestId": {
+            "type": "string",
+            "description": "请求编号。",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "请求编号"
+          },
+          "apkId": {
+            "type": "string",
+            "description": "APK 编号。",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "APK 编号"
+          },
+          "packageName": {
+            "type": "string",
+            "description": "应用包名。",
+            "title": "应用包名"
+          },
+          "mode": {
+            "type": "string",
+            "description": "安装模式。",
+            "enum": [
+              "install-only",
+              "install-or-update"
+            ],
+            "title": "安装模式"
+          },
+          "cancelRequested": {
+            "type": "boolean",
+            "description": "是否已请求取消。",
+            "title": "已请求取消"
+          },
+          "createdAt": {
+            "type": "string",
+            "description": "提交时间。",
+            "format": "date-time",
+            "title": "提交时间"
+          },
+          "finishedAt": {
+            "type": "string",
+            "description": "结束时间。",
+            "format": "date-time",
+            "nullable": true,
+            "title": "结束时间"
+          },
+          "command": {
+            "type": "string",
+            "enum": [
+              "install",
+              "install-multiple",
+              "install-multi-package"
+            ],
+            "default": "install",
+            "title": "安装命令"
+          },
+          "apkSetId": {
+            "type": "string",
+            "description": "拆分或多应用安装使用的已审核集合。",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "APK 集合编号"
+          }
+        }
+      },
+      "ApkInstallTaskDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ApkInstallTask"
+          },
+          {
+            "type": "object",
+            "required": [
+              "deviceIds"
+            ],
+            "properties": {
+              "deviceIds": {
+                "type": "array",
+                "description": "目标设备编号。",
+                "items": {
+                  "type": "string",
+                  "description": "已登记设备编号。",
+                  "minLength": 1,
+                  "maxLength": 80,
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                },
+                "minItems": 1,
+                "maxItems": 50,
+                "title": "设备编号列表"
+              }
+            }
+          }
+        ]
+      },
+      "ApkInstallTaskPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "limit",
+          "offset"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "description": "本页记录。",
+            "items": {
+              "$ref": "#/components/schemas/ApkInstallTask"
+            },
+            "title": "记录列表"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "每页上限。",
+            "title": "每页上限"
+          },
+          "offset": {
+            "type": "integer",
+            "description": "起始偏移量。",
+            "title": "分页偏移"
+          }
+        }
+      },
+      "ApkInstallResultPage": {
+        "allOf": [
+          {
+            "type": "object",
+            "required": [
+              "items",
+              "limit",
+              "offset",
+              "total"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "description": "本页记录。",
+                "items": {
+                  "$ref": "#/components/schemas/BatchDevice"
+                },
+                "title": "记录列表"
+              },
+              "limit": {
+                "type": "integer",
+                "description": "每页上限。",
+                "title": "每页上限"
+              },
+              "offset": {
+                "type": "integer",
+                "description": "起始偏移量。",
+                "title": "分页偏移"
+              },
+              "total": {
+                "type": "integer",
+                "description": "总记录数。",
+                "title": "记录总数"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "taskId"
+            ],
+            "properties": {
+              "taskId": {
+                "type": "string",
+                "description": "任务编号。",
+                "minLength": 1,
+                "maxLength": 80,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "任务编号"
+              }
+            }
+          }
+        ]
+      },
+      "AdbDeviceResult": {
+        "type": "object",
+        "required": [
+          "deviceId",
+          "deviceName",
+          "status",
+          "outputTruncated"
+        ],
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "description": "设备编号。",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "设备编号"
+          },
+          "deviceName": {
+            "type": "string",
+            "description": "任务提交时的设备名称。",
+            "title": "设备名称"
+          },
+          "status": {
+            "type": "string",
+            "description": "设备执行状态。",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "skipped",
+              "unknown",
+              "cancelled"
+            ],
+            "title": "状态"
+          },
+          "exitCode": {
+            "type": "integer",
+            "description": "ADB 退出码。",
+            "nullable": true,
+            "title": "退出码"
+          },
+          "durationMs": {
+            "type": "integer",
+            "description": "执行耗时，单位为毫秒。",
+            "nullable": true,
+            "title": "执行耗时"
+          },
+          "output": {
+            "type": "string",
+            "description": "执行结果，JSON 文本。",
+            "nullable": true,
+            "title": "执行结果"
+          },
+          "outputTruncated": {
+            "type": "boolean",
+            "description": "输出是否达到保留上限。",
+            "title": "结果已截断"
+          },
+          "errorCode": {
+            "type": "string",
+            "description": "设备执行失败或结果待核实时的原因。",
+            "nullable": true,
+            "title": "错误代码"
+          }
+        }
+      },
+      "DeviceTaskTicket": {
+        "title": "设备任务受理回执",
+        "type": "object",
+        "required": [
+          "taskId",
+          "command",
+          "status",
+          "requestId",
+          "createdAt"
+        ],
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "description": "任务编号。",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "任务编号"
+          },
+          "command": {
+            "type": "string",
+            "title": "一级命令",
+            "description": "AOSP 一级命令名。"
+          },
+          "status": {
+            "type": "string",
+            "description": "任务状态。",
+            "enum": [
+              "queued",
+              "running",
+              "completed"
+            ],
+            "title": "状态"
+          },
+          "requestId": {
+            "type": "string",
+            "description": "请求编号。",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "请求编号"
+          },
+          "createdAt": {
+            "type": "string",
+            "description": "提交时间。",
+            "format": "date-time",
+            "title": "提交时间"
+          }
+        }
+      },
+      "DeviceTaskResults": {
+        "title": "逐台设备任务结果",
+        "type": "object",
+        "required": [
+          "devices"
+        ],
+        "properties": {
+          "completedAt": {
+            "type": "string",
+            "description": "任务完成时间，未完成时为 null。",
+            "format": "date-time",
+            "nullable": true,
+            "title": "完成时间"
+          },
+          "devices": {
+            "type": "array",
+            "description": "逐台状态与结果。",
+            "items": {
+              "$ref": "#/components/schemas/AdbDeviceResult"
+            },
+            "title": "逐台结果"
+          }
+        }
+      },
+      "AdbTaskTicket": {
+        "title": "ADB 任务受理回执",
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/DeviceTaskTicket"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "command": {
+                "type": "string",
+                "title": "一级命令",
+                "enum": [
+                  "shell",
+                  "get-state",
+                  "get-serialno",
+                  "features",
+                  "push",
+                  "pull",
+                  "logcat",
+                  "bugreport",
+                  "wait-for",
+                  "reboot",
+                  "connect",
+                  "disconnect",
+                  "reconnect"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "AdbTask": {
+        "title": "ADB 任务结果",
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AdbTaskTicket"
+          },
+          {
+            "$ref": "#/components/schemas/DeviceTaskResults"
+          }
+        ]
+      },
+      "ApkUninstallTaskTicket": {
+        "title": "APK 卸载任务受理回执",
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/DeviceTaskTicket"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "command": {
+                "type": "string",
+                "title": "一级命令",
+                "enum": [
+                  "uninstall"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "ApkUninstallTask": {
+        "title": "APK 卸载任务结果",
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ApkUninstallTaskTicket"
+          },
+          {
+            "$ref": "#/components/schemas/DeviceTaskResults"
+          }
+        ]
+      },
+      "AdbCommand": {
+        "type": "object",
+        "required": [
+          "command",
+          "category",
+          "description",
+          "instant",
+          "deferred"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "title": "一级命令",
+            "description": "AOSP 一级命令名。",
+            "enum": [
+              "shell",
+              "get-state",
+              "get-serialno",
+              "features",
+              "push",
+              "pull",
+              "logcat",
+              "bugreport",
+              "wait-for",
+              "reboot",
+              "connect",
+              "disconnect",
+              "reconnect"
+            ]
+          },
+          "category": {
+            "type": "string",
+            "title": "命令分类"
+          },
+          "description": {
+            "type": "string",
+            "title": "命令说明"
+          },
+          "instant": {
+            "type": "boolean",
+            "title": "可即时调用"
+          },
+          "deferred": {
+            "type": "boolean",
+            "title": "可延时调用"
+          },
+          "endpoint": {
+            "type": "string",
+            "title": "推荐执行入口",
+            "description": "仍须授予相应接口权限。"
+          }
+        }
+      },
+      "AdbCommandList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "title": "命令目录",
+            "items": {
+              "$ref": "#/components/schemas/AdbCommand"
+            }
+          }
+        }
+      },
+      "AdbCommandRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "deviceIds",
+          "adbArgs"
+        ],
+        "properties": {
+          "deviceIds": {
+            "type": "array",
+            "title": "设备编号",
+            "description": "已登记且授权的设备编号。",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          },
+          "adbArgs": {
+            "type": "array",
+            "title": "ADB 参数",
+            "description": "按目录指定一级命令和受支持的参数。设备查询和只读 Shell 可即时调用，文件传输限定在该密钥的设备工作目录。连接、导航和诊断有各自的接口权限。",
+            "minItems": 1,
+            "maxItems": 4,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            }
+          }
+        }
+      },
+      "ApkSetRequest": {
+        "type": "object",
+        "required": [
+          "kind",
+          "apkIds"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "split",
+              "multi-package"
+            ],
+            "title": "集合类型",
+            "description": "同一应用的拆分组件或多个不同的完整应用。"
+          },
+          "apkIds": {
+            "type": "array",
+            "title": "APK 编号列表",
+            "minItems": 2,
+            "maxItems": 32,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          }
+        }
+      },
+      "ApkSet": {
+        "type": "object",
+        "required": [
+          "apkSetId",
+          "kind",
+          "apkIds",
+          "packages",
+          "createdAt"
+        ],
+        "properties": {
+          "apkSetId": {
+            "type": "string",
+            "title": "APK 集合编号"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "split",
+              "multi-package"
+            ],
+            "title": "集合类型"
+          },
+          "apkIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "title": "APK 编号列表"
+          },
+          "packages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "title": "应用包名列表"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "创建时间"
+          }
+        }
+      },
+      "AdbFile": {
+        "type": "object",
+        "required": [
+          "fileId",
+          "fileName",
+          "contentType",
+          "sizeBytes",
+          "sha256",
+          "createdAt",
+          "expiresAt"
+        ],
+        "properties": {
+          "fileId": {
+            "type": "string",
+            "title": "文件编号"
+          },
+          "fileName": {
+            "type": "string",
+            "title": "文件名"
+          },
+          "contentType": {
+            "type": "string",
+            "title": "内容类型"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "title": "字节数"
+          },
+          "sha256": {
+            "type": "string",
+            "title": "文件 SHA-256"
+          },
+          "deviceId": {
+            "type": "string",
+            "nullable": true,
+            "title": "来源设备编号"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "创建时间"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "失效时间"
+          }
+        }
+      }
+    }
+  },
+  "x-webhooks": {
+    "installationBatchCompleted": {
+      "post": {
+        "summary": "接收安装批次完成回调",
+        "description": "桌面端将此请求发送至当前 API Key 配置的 HTTPS 443 回调地址。通过回调签名验证消息来源和完整性。",
+        "operationId": "receiveInstallationBatchCompleted",
+        "security": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CallbackEventId"
+          },
+          {
+            "$ref": "#/components/parameters/CallbackTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/CallbackSignature"
+          }
+        ],
+        "requestBody": {
+          "description": "批次进入终态后发送的事件正文。签名必须基于实际收到的原始正文计算。",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchCompletedEvent"
+              },
+              "example": {
+                "event": "installation.batch.completed",
+                "batchId": "33333333333333333333333333333333",
+                "status": "succeeded",
+                "counts": {
+                  "total": 1,
+                  "queued": 0,
+                  "running": 0,
+                  "succeeded": 1,
+                  "failed": 0,
+                  "unknown": 0,
+                  "skipped": 0,
+                  "cancelled": 0
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "回调确认接收。"
+          },
+          "default": {
+            "description": "回调失败。"
+          }
+        }
+      }
+    },
+    "applicationUninstallCompleted": {
+      "post": {
+        "summary": "接收应用卸载完成回调",
+        "description": "桌面端将此请求发送至当前 API Key 配置的 HTTPS 443 回调地址。taskId 对应提交接口 /api/v3/app-uninstall-tasks。通过回调签名验证消息来源和完整性。",
+        "operationId": "receiveApplicationUninstallCompleted",
+        "security": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CallbackEventId"
+          },
+          {
+            "$ref": "#/components/parameters/CallbackTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/CallbackSignature"
+          }
+        ],
+        "requestBody": {
+          "description": "任务进入终态后的事件正文。签名必须基于实际收到的原始正文计算。",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/TaskCompletedEvent"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "event": {
+                        "type": "string",
+                        "enum": [
+                          "application.uninstall.completed"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              "example": {
+                "event": "application.uninstall.completed",
+                "taskId": "33333333333333333333333333333333",
+                "status": "succeeded",
+                "counts": {
+                  "total": 1,
+                  "queued": 0,
+                  "running": 0,
+                  "succeeded": 1,
+                  "failed": 0,
+                  "unknown": 0,
+                  "skipped": 0,
+                  "cancelled": 0
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "回调确认接收。"
+          },
+          "default": {
+            "description": "回调失败。"
+          }
+        }
+      }
+    },
+    "adbTaskCompleted": {
+      "post": {
+        "summary": "接收延时 ADB 完成回调",
+        "description": "桌面端将此请求发送至当前 API Key 配置的 HTTPS 443 回调地址。taskId 对应提交接口 /api/v3/adb/tasks。通过回调签名验证消息来源和完整性。",
+        "operationId": "receiveAdbTaskCompleted",
+        "security": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CallbackEventId"
+          },
+          {
+            "$ref": "#/components/parameters/CallbackTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/CallbackSignature"
+          }
+        ],
+        "requestBody": {
+          "description": "任务进入终态后的事件正文。签名必须基于实际收到的原始正文计算。",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/TaskCompletedEvent"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "event": {
+                        "type": "string",
+                        "enum": [
+                          "adb.task.completed"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              "example": {
+                "event": "adb.task.completed",
+                "taskId": "33333333333333333333333333333333",
+                "status": "succeeded",
+                "counts": {
+                  "total": 1,
+                  "queued": 0,
+                  "running": 0,
+                  "succeeded": 1,
+                  "failed": 0,
+                  "unknown": 0,
+                  "skipped": 0,
+                  "cancelled": 0
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "回调确认接收。"
+          },
+          "default": {
+            "description": "回调失败。"
+          }
+        }
+      }
+    },
+    "deviceConnectionCompleted": {
+      "post": {
+        "summary": "接收设备连接完成回调",
+        "description": "桌面端将此请求发送至当前 API Key 配置的 HTTPS 443 回调地址。taskId 对应提交接口 /api/v3/devices/connection-tasks。通过回调签名验证消息来源和完整性。",
+        "operationId": "receiveDeviceConnectionCompleted",
+        "security": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CallbackEventId"
+          },
+          {
+            "$ref": "#/components/parameters/CallbackTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/CallbackSignature"
+          }
+        ],
+        "requestBody": {
+          "description": "任务进入终态后的事件正文。签名必须基于实际收到的原始正文计算。",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/TaskCompletedEvent"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "event": {
+                        "type": "string",
+                        "enum": [
+                          "device.connection.completed"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              "example": {
+                "event": "device.connection.completed",
+                "taskId": "33333333333333333333333333333333",
+                "status": "succeeded",
+                "counts": {
+                  "total": 1,
+                  "queued": 0,
+                  "running": 0,
+                  "succeeded": 1,
+                  "failed": 0,
+                  "unknown": 0,
+                  "skipped": 0,
+                  "cancelled": 0
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "回调确认接收。"
+          },
+          "default": {
+            "description": "回调失败。"
+          }
+        }
+      }
+    },
+    "deviceNavigationCompleted": {
+      "post": {
+        "summary": "接收设备导航完成回调",
+        "description": "桌面端将此请求发送至当前 API Key 配置的 HTTPS 443 回调地址。taskId 对应提交接口 /api/v3/adb/navigation-tasks。通过回调签名验证消息来源和完整性。",
+        "operationId": "receiveDeviceNavigationCompleted",
+        "security": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CallbackEventId"
+          },
+          {
+            "$ref": "#/components/parameters/CallbackTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/CallbackSignature"
+          }
+        ],
+        "requestBody": {
+          "description": "任务进入终态后的事件正文。签名必须基于实际收到的原始正文计算。",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/TaskCompletedEvent"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "event": {
+                        "type": "string",
+                        "enum": [
+                          "device.navigation.completed"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              "example": {
+                "event": "device.navigation.completed",
+                "taskId": "33333333333333333333333333333333",
+                "status": "succeeded",
+                "counts": {
+                  "total": 1,
+                  "queued": 0,
+                  "running": 0,
+                  "succeeded": 1,
+                  "failed": 0,
+                  "unknown": 0,
+                  "skipped": 0,
+                  "cancelled": 0
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "回调确认接收。"
+          },
+          "default": {
+            "description": "回调失败。"
+          }
+        }
+      }
+    },
+    "adbDiagnosticCompleted": {
+      "post": {
+        "summary": "接收 ADB 诊断完成回调",
+        "description": "桌面端将此请求发送至当前 API Key 配置的 HTTPS 443 回调地址。taskId 对应提交接口 /api/v3/adb/diagnostic-tasks。通过回调签名验证消息来源和完整性。",
+        "operationId": "receiveAdbDiagnosticCompleted",
+        "security": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CallbackEventId"
+          },
+          {
+            "$ref": "#/components/parameters/CallbackTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/CallbackSignature"
+          }
+        ],
+        "requestBody": {
+          "description": "任务进入终态后的事件正文。签名必须基于实际收到的原始正文计算。",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/TaskCompletedEvent"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "event": {
+                        "type": "string",
+                        "enum": [
+                          "adb.diagnostic.completed"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              "example": {
+                "event": "adb.diagnostic.completed",
+                "taskId": "33333333333333333333333333333333",
+                "status": "succeeded",
+                "counts": {
+                  "total": 1,
+                  "queued": 0,
+                  "running": 0,
+                  "succeeded": 1,
+                  "failed": 0,
+                  "unknown": 0,
+                  "skipped": 0,
+                  "cancelled": 0
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "回调确认接收。"
+          },
+          "default": {
+            "description": "回调失败。"
+          }
+        }
+      }
+    }
+  }
+}

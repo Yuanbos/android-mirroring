@@ -1,0 +1,17 @@
+.vs/
+**/bin/
+**/obj/
+**/x64/
+**/Debug/
+**/Release/
+**/.gradle/
+**/.kotlin/
+**/build/
+artifacts/
+tools/
+local.properties
+*.user
+*.jks
+*.keystore
+*.sqlite*
+*.log

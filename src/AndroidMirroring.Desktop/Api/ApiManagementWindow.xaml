@@ -1,0 +1,1982 @@
+<UserControl x:Class="AndroidMirroring.Desktop.ApiManagementWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Foreground="{StaticResource TextBrush}" Background="{StaticResource CanvasBrush}"
+        Loaded="PanelLoaded" Unloaded="PanelUnloaded" IsVisibleChanged="PanelVisibilityChanged" PreviewKeyDown="PanelKeyPressed">
+    <UserControl.Resources>
+        <Style x:Key="PageTab" TargetType="TabItem">
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="TabBorder" Padding="16,10" Background="Transparent" BorderThickness="0,0,0,3" BorderBrush="Transparent">
+                            <ContentPresenter ContentSource="Header"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                <Setter TargetName="TabBorder" Property="BorderBrush" Value="{StaticResource BlueBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="TabBorder" Property="Background" Value="{StaticResource HoverBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="ApiTabs" TargetType="TabControl">
+            <Setter Property="ItemContainerStyle" Value="{StaticResource PageTab}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabControl">
+                        <Grid>
+                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                            <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1"><TabPanel IsItemsHost="True"/></Border>
+                            <ContentPresenter x:Name="PART_SelectedContentHost" Grid.Row="1" ContentSource="SelectedContent" Margin="0,16,0,0"/>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="Caption" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+            <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Margin" Value="0,0,0,6"/>
+        </Style>
+        <Style x:Key="SecondaryText" TargetType="TextBlock" BasedOn="{StaticResource MutedText}">
+            <Setter Property="FontSize" Value="13"/><Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style x:Key="EmptyAware" TargetType="TextBlock" BasedOn="{StaticResource SecondaryText}">
+            <Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers>
+        </Style>
+        <Style x:Key="ApiOutput" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+            <Setter Property="IsReadOnly" Value="True"/><Setter Property="FontFamily" Value="Consolas, Microsoft YaHei UI"/>
+            <Setter Property="FontSize" Value="13"/><Setter Property="AcceptsReturn" Value="True"/><Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="VerticalContentAlignment" Value="Top"/><Setter Property="VerticalScrollBarVisibility" Value="Auto"/>
+        </Style>
+        <Style x:Key="ApiAction" TargetType="Button" BasedOn="{StaticResource LinkButton}">
+            <Setter Property="ContentTemplate">
+                <Setter.Value>
+                    <DataTemplate><TextBlock Text="{Binding}" Foreground="{StaticResource LinkBrush}"/></DataTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="ApiHttpStatus" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding StatusFamily}" Value="2"><Setter Property="Foreground" Value="{StaticResource GreenBrush}"/></DataTrigger>
+                <DataTrigger Binding="{Binding StatusFamily}" Value="4"><Setter Property="Foreground" Value="{StaticResource AmberBrush}"/></DataTrigger>
+                <DataTrigger Binding="{Binding StatusFamily}" Value="5"><Setter Property="Foreground" Value="{StaticResource RedBrush}"/></DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="ApiList" TargetType="ListBox">
+            <Setter Property="Background" Value="{StaticResource InputBrush}"/><Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/><Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+        </Style>
+        <Style x:Key="PermissionSection" TargetType="Border" BasedOn="{StaticResource Panel}">
+            <Setter Property="Padding" Value="14,11"/>
+            <Setter Property="CornerRadius" Value="8"/>
+        </Style>
+        <Style x:Key="PermissionGroup" TargetType="Expander">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Expander">
+                        <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1">
+                            <StackPanel>
+                                <ToggleButton Content="{TemplateBinding Header}" AutomationProperties.Name="{TemplateBinding Header}"
+                                              IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                                    <ToggleButton.Template>
+                                        <ControlTemplate TargetType="ToggleButton">
+                                            <Border x:Name="Row" MinHeight="34" Background="Transparent" Padding="13,6">
+                                                <DockPanel>
+                                                    <TextBlock x:Name="Arrow" DockPanel.Dock="Right" Text="&#xE70D;" Style="{StaticResource Icon}" FontSize="11" />
+                                                    <ContentPresenter VerticalAlignment="Center"/>
+                                                </DockPanel>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsChecked" Value="True">
+                                                    <Setter TargetName="Row" Property="Background" Value="{StaticResource InputBrush}"/>
+                                                    <Setter TargetName="Arrow" Property="Text" Value="&#xE70E;"/>
+                                                </Trigger>
+                                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="{StaticResource HoverBrush}"/></Trigger>
+                                                <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Row" Property="Background" Value="{StaticResource HoverBrush}"/></Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </ToggleButton.Template>
+                                </ToggleButton>
+                                <ContentPresenter x:Name="Options" Visibility="Collapsed" Margin="24,5,12,7"/>
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsExpanded" Value="True"><Setter TargetName="Options" Property="Visibility" Value="Visible"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Category}" Value="设备管理"><Setter Property="IsExpanded" Value="True"/></DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="PermissionCheck" TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <Grid x:Name="Control" Background="Transparent">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                            <Border x:Name="Box" Width="15" Height="15" CornerRadius="3" VerticalAlignment="Center"
+                                    BorderBrush="{StaticResource MutedBrush}" BorderThickness="1" Background="{StaticResource InputBrush}">
+                                <TextBlock x:Name="Check" Text="&#xE73E;" Style="{StaticResource Icon}" FontSize="10" Foreground="White"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+                            </Border>
+                            <ContentPresenter x:Name="CaptionContent" Grid.Column="1" Margin="7,0,0,0" VerticalAlignment="Center"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="Content" Value="{x:Null}"><Setter TargetName="CaptionContent" Property="Visibility" Value="Collapsed"/></Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Box" Property="Background" Value="{StaticResource BlueBrush}"/>
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource BlueBrush}"/>
+                                <Setter TargetName="Check" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="{x:Null}">
+                                <Setter TargetName="Box" Property="Background" Value="{StaticResource BlueBrush}"/>
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource BlueBrush}"/>
+                                <Setter TargetName="Check" Property="Text" Value="&#xE738;"/>
+                                <Setter TargetName="Check" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource LinkBrush}"/></Trigger>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource LinkBrush}"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Control" Property="Opacity" Value="0.45"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="ScopeDropDown" TargetType="ToggleButton">
+            <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+            <Setter Property="MinHeight" Value="35"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Chrome" Background="{StaticResource InputBrush}" BorderBrush="{StaticResource BorderBrush}"
+                                BorderThickness="1" CornerRadius="6" Padding="10,5">
+                            <DockPanel>
+                                <TextBlock x:Name="Chevron" DockPanel.Dock="Right" Text="&#xE70D;" Style="{StaticResource Icon}"
+                                           FontSize="11" Foreground="{StaticResource MutedBrush}" Margin="8,0,0,0"/>
+                                <TextBlock Text="{TemplateBinding Content}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                            </DockPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource LinkBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource LinkBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource BlueBrush}"/>
+                                <Setter TargetName="Chevron" Property="Text" Value="&#xE70E;"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Chrome" Property="Opacity" Value="0.55"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="ScopePopupCard" TargetType="Border" BasedOn="{StaticResource PermissionSection}">
+            <Setter Property="Background" Value="{StaticResource PanelBrush}"/>
+            <Setter Property="Padding" Value="5"/>
+        </Style>
+        <Style x:Key="ScopeChoiceRow" TargetType="ListBoxItem">
+            <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Chrome" Background="Transparent" BorderBrush="Transparent" BorderThickness="1"
+                                CornerRadius="4" Padding="8,6">
+                            <DockPanel>
+                                <CheckBox DockPanel.Dock="Left" Focusable="False" IsHitTestVisible="False" Margin="0,0,7,0"
+                                          IsChecked="{Binding IsSelected, RelativeSource={RelativeSource TemplatedParent}, Mode=OneWay}"/>
+                                <ContentPresenter VerticalAlignment="Center"/>
+                            </DockPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{StaticResource HoverBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{StaticResource SelectedBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource LinkBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="ApiCalendarDay" TargetType="CalendarDayButton" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="MinHeight" Value="29"/><Setter Property="Padding" Value="4"/>
+            <Setter Property="Background" Value="Transparent"/><Setter Property="BorderBrush" Value="Transparent"/>
+            <Style.Triggers>
+                <Trigger Property="IsInactive" Value="True"><Setter Property="Foreground" Value="{StaticResource MutedBrush}"/></Trigger>
+                <Trigger Property="IsToday" Value="True"><Setter Property="BorderBrush" Value="{StaticResource BlueBrush}"/></Trigger>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="Background" Value="{StaticResource BlueBrush}"/><Setter Property="Foreground" Value="White"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="ApiCalendarItem" TargetType="CalendarItem">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CalendarItem">
+                        <ControlTemplate.Resources>
+                            <DataTemplate x:Key="DayTitleTemplate">
+                                <TextBlock Text="{Binding}" Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Center" Margin="0,4"/>
+                            </DataTemplate>
+                        </ControlTemplate.Resources>
+                        <Border x:Name="PART_Root" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}"
+                                BorderThickness="1" CornerRadius="6" Padding="8" Width="280">
+                            <Grid>
+                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                <DockPanel Margin="0,0,0,4">
+                                    <Button x:Name="PART_PreviousButton" DockPanel.Dock="Left" Content="‹" Padding="9,2" AutomationProperties.Name="上一期"/>
+                                    <Button x:Name="PART_NextButton" DockPanel.Dock="Right" Content="›" Padding="9,2" AutomationProperties.Name="下一期"/>
+                                    <Button x:Name="PART_HeaderButton" Margin="4,0" Padding="3,2"/>
+                                </DockPanel>
+                                <Grid x:Name="PART_MonthView" Grid.Row="1">
+                                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+                                </Grid>
+                                <Grid x:Name="PART_YearView" Grid.Row="1" MinHeight="188" Visibility="Hidden">
+                                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+                                </Grid>
+                            </Grid>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="ApiCalendar" TargetType="Calendar">
+            <Setter Property="CalendarItemStyle" Value="{StaticResource ApiCalendarItem}"/>
+            <Setter Property="CalendarDayButtonStyle" Value="{StaticResource ApiCalendarDay}"/>
+            <Setter Property="CalendarButtonStyle">
+                <Setter.Value><Style TargetType="CalendarButton" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Margin" Value="1"/></Style></Setter.Value>
+            </Setter>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Calendar">
+                        <StackPanel x:Name="PART_Root"><CalendarItem x:Name="PART_CalendarItem" Style="{TemplateBinding CalendarItemStyle}"/></StackPanel>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="ApiDatePicker" TargetType="DatePicker">
+            <Setter Property="Language" Value="zh-CN"/>
+            <Setter Property="CalendarStyle" Value="{StaticResource ApiCalendar}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="DatePicker">
+                        <Grid x:Name="PART_Root">
+                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <DatePickerTextBox x:Name="PART_TextBox" IsReadOnly="True" Style="{StaticResource {x:Type TextBox}}"
+                                               AutomationProperties.Name="所选有效日期"/>
+                            <Button x:Name="PART_Button" Grid.Column="1" Padding="9,4" Margin="5,0,0,0"
+                                    AutomationProperties.Name="打开日期选择日历" ToolTip="选择日期">
+                                <TextBlock Style="{StaticResource Icon}" Text="&#xE787;"/>
+                            </Button>
+                            <Popup x:Name="PART_Popup" Placement="Bottom" AllowsTransparency="True" StaysOpen="False"/>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="ApiScrollPage" TargetType="RepeatButton">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"/></ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="ScrollBar">
+            <Setter Property="Width" Value="9"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Border Background="{StaticResource SidebarBrush}" CornerRadius="4">
+                            <Track x:Name="PART_Track" IsDirectionReversed="True">
+                                <Track.DecreaseRepeatButton>
+                                    <RepeatButton x:Name="PageBefore" Command="{x:Static ScrollBar.PageUpCommand}" Style="{StaticResource ApiScrollPage}"/>
+                                </Track.DecreaseRepeatButton>
+                                <Track.Thumb>
+                                    <Thumb>
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Border Background="#52657B" CornerRadius="4" Margin="1"/>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                                <Track.IncreaseRepeatButton>
+                                    <RepeatButton x:Name="PageAfter" Command="{x:Static ScrollBar.PageDownCommand}" Style="{StaticResource ApiScrollPage}"/>
+                                </Track.IncreaseRepeatButton>
+                            </Track>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="Orientation" Value="Horizontal">
+                                <Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="False"/>
+                                <Setter TargetName="PageBefore" Property="Command" Value="{x:Static ScrollBar.PageLeftCommand}"/>
+                                <Setter TargetName="PageAfter" Property="Command" Value="{x:Static ScrollBar.PageRightCommand}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="Orientation" Value="Horizontal">
+                    <Setter Property="Width" Value="Auto"/><Setter Property="Height" Value="9"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="ApiSwitch" TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <Border x:Name="Track" Width="46" Height="24" Background="{StaticResource HoverBrush}"
+                                BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="12">
+                            <Ellipse x:Name="Thumb" Width="17" Height="17" Fill="{StaticResource TextBrush}" HorizontalAlignment="Left" Margin="3,0"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Track" Property="Background" Value="{StaticResource BlueBrush}"/>
+                                <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Track" Property="BorderBrush" Value="{StaticResource LinkBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Track" Property="Opacity" Value="0.55"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="ApiCard" TargetType="Border" BasedOn="{StaticResource Panel}">
+            <Setter Property="Background" Value="{StaticResource PanelBrush}"/>
+            <Setter Property="Padding" Value="18,14"/>
+        </Style>
+        <Style x:Key="ApiSettingsCard" TargetType="Border" BasedOn="{StaticResource ApiCard}">
+            <Setter Property="Padding" Value="18"/>
+            <Setter Property="CornerRadius" Value="9"/>
+            <Setter Property="Margin" Value="0,0,0,16"/>
+        </Style>
+        <Style x:Key="ApiSettingsLabel" TargetType="TextBlock" BasedOn="{StaticResource SecondaryText}">
+            <Setter Property="Margin" Value="0,0,0,6"/>
+        </Style>
+        <Style x:Key="ApiSettingsRow" TargetType="StackPanel">
+            <Setter Property="Margin" Value="0,0,0,14"/>
+        </Style>
+        <Style x:Key="ApiSettingsFooter" TargetType="Border" BasedOn="{StaticResource ApiSettingsCard}">
+            <Setter Property="Padding" Value="14,8"/>
+            <Setter Property="Margin" Value="0,12,0,0"/>
+        </Style>
+        <Style x:Key="ApiOptions" TargetType="Expander">
+            <Setter Property="Background" Value="{StaticResource InputBrush}"/>
+            <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="11,5"/>
+            <Setter Property="Margin" Value="0,0,0,6"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        </Style>
+        <Style x:Key="DocPanel" TargetType="Border" BasedOn="{StaticResource Panel}">
+            <Setter Property="Background" Value="#0D1B29"/>
+            <Setter Property="BorderBrush" Value="#30465B"/>
+            <Setter Property="Padding" Value="16"/>
+            <Setter Property="CornerRadius" Value="9"/>
+        </Style>
+        <Style x:Key="DocSection" TargetType="Border" BasedOn="{StaticResource DocPanel}">
+            <Setter Property="Background" Value="#102130"/>
+            <Setter Property="Padding" Value="16,13"/>
+            <Setter Property="Margin" Value="0,0,0,14"/>
+        </Style>
+        <Style x:Key="CommandCategoryRow" TargetType="ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Chrome" Background="Transparent" BorderBrush="Transparent" BorderThickness="1"
+                                CornerRadius="6" Padding="10,8" Margin="0,0,0,2">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource HoverBrush}"/></Trigger>
+                            <Trigger Property="IsSelected" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource BlueBrush}"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource LinkBrush}"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="DocCode" TargetType="TextBox" BasedOn="{StaticResource ApiOutput}">
+            <Setter Property="Background" Value="#0A1927"/>
+            <Setter Property="Foreground" Value="#B7EAF9"/>
+            <Setter Property="BorderBrush" Value="#354C61"/>
+            <Setter Property="Padding" Value="11,8"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="MinHeight" Value="40"/>
+            <Setter Property="MaxHeight" Value="220"/>
+        </Style>
+        <Style x:Key="DocDisclosure" TargetType="ToggleButton">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Surface" Background="Transparent" CornerRadius="5" Padding="7,5">
+                            <DockPanel>
+                                <TextBlock x:Name="Arrow" DockPanel.Dock="Left" Text="&#xE76C;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,8,0"/>
+                                <ContentPresenter VerticalAlignment="Center"/>
+                            </DockPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True"><Setter TargetName="Arrow" Property="Text" Value="&#xE70D;"/></Trigger>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="{StaticResource HoverBrush}"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="Background" Value="{StaticResource HoverBrush}"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="DocTreeItem" TargetType="TreeViewItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TreeViewItem">
+                        <Grid>
+                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                            <Border x:Name="GroupRow" BorderThickness="0,0,0,1" BorderBrush="{StaticResource BorderBrush}" Margin="0,0,0,2" Padding="0,3">
+                                <ToggleButton Style="{StaticResource DocDisclosure}" Focusable="False" MinHeight="40" Content="{TemplateBinding Header}"
+                                              ContentTemplate="{TemplateBinding HeaderTemplate}"
+                                              IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}}"/>
+                            </Border>
+                            <Border x:Name="OperationRow" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="6"
+                                    Padding="12,8" Margin="9,2,0,2" MinHeight="38" Visibility="Collapsed" Cursor="Hand">
+                                <ContentPresenter ContentSource="Header" VerticalAlignment="Center"/>
+                            </Border>
+                            <ItemsPresenter x:Name="Children" Grid.Row="1"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="HasItems" Value="False">
+                                <Setter TargetName="GroupRow" Property="Visibility" Value="Collapsed"/>
+                                <Setter TargetName="OperationRow" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsExpanded" Value="False"><Setter TargetName="Children" Property="Visibility" Value="Collapsed"/></Trigger>
+                            <Trigger SourceName="OperationRow" Property="IsMouseOver" Value="True"><Setter TargetName="OperationRow" Property="Background" Value="{StaticResource HoverBrush}"/></Trigger>
+                            <Trigger Property="IsSelected" Value="True"><Setter TargetName="OperationRow" Property="Background" Value="{StaticResource BlueBrush}"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="OperationRow" Property="BorderBrush" Value="{StaticResource LinkBrush}"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="DocExpander" TargetType="Expander">
+            <Setter Property="Margin" Value="0,0,0,10"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Expander">
+                        <Border Style="{StaticResource DocSection}" Margin="0" Padding="8,5">
+                            <DockPanel>
+                                <ToggleButton DockPanel.Dock="Top" Style="{StaticResource DocDisclosure}" MinHeight="34"
+                                              Content="{TemplateBinding Header}" FontWeight="SemiBold" AutomationProperties.Name="{TemplateBinding Header}"
+                                              IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}}"/>
+                                <ContentPresenter x:Name="ExpandedContent" Margin="8,7,8,9" Visibility="Collapsed"/>
+                            </DockPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsExpanded" Value="True"><Setter TargetName="ExpandedContent" Property="Visibility" Value="Visible"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <DataTemplate x:Key="DocGroupLabel">
+            <DockPanel TextElement.FontWeight="SemiBold">
+                <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" FontSize="16" Margin="6,0,0,0"/>
+                <TextBlock Text="{Binding Name}" FontSize="16" TextTrimming="CharacterEllipsis"/>
+            </DockPanel>
+        </DataTemplate>
+        <DataTemplate x:Key="DocOperationLabel">
+            <TextBlock Text="{Binding Title}" FontSize="15" FontWeight="Medium" TextTrimming="CharacterEllipsis"/>
+        </DataTemplate>
+        <DataTemplate x:Key="DocHeaderRow">
+            <Border BorderThickness="0,1,0,0" BorderBrush="{StaticResource BorderBrush}" Padding="0,11">
+                <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="0.43*"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                    <TextBlock Text="{Binding Name}" FontFamily="Consolas" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,9,0"/>
+                    <TextBlock Grid.Column="1" Text="{Binding Description}" FontSize="15" FontWeight="Normal" TextWrapping="Wrap"/>
+                </Grid>
+            </Border>
+        </DataTemplate>
+        <DataTemplate x:Key="DocSseEventRow">
+            <Border BorderThickness="0,0,0,1" BorderBrush="{StaticResource BorderBrush}" Padding="0,10">
+                <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" SharedSizeGroup="SseEventName"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                    <TextBlock Text="{Binding Name}" FontFamily="Consolas" FontSize="15" Margin="0,0,12,0"/>
+                    <TextBlock Grid.Column="1" Text="{Binding Description}" FontSize="14" TextWrapping="Wrap"/>
+                </Grid>
+            </Border>
+        </DataTemplate>
+        <DataTemplate x:Key="DocParameterRow">
+            <Border BorderThickness="0,1,0,0" BorderBrush="{StaticResource BorderBrush}" Padding="0,7">
+                <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="0.35*"/><ColumnDefinition Width="0.32*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                    <TextBlock Text="{Binding Name}" FontFamily="Consolas" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,7,0"/>
+                    <StackPanel Grid.Column="1" Margin="0,0,7,0">
+                        <TextBlock>
+                            <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource SecondaryText}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Location}" Value="header"><Setter Property="Text" Value="头字段"/></DataTrigger>
+                                    <DataTrigger Binding="{Binding Location}" Value="query"><Setter Property="Text" Value="查询参数"/></DataTrigger>
+                                    <DataTrigger Binding="{Binding Location}" Value="path"><Setter Property="Text" Value="路径参数"/></DataTrigger>
+                                    <DataTrigger Binding="{Binding Location}" Value="body"><Setter Property="Text" Value="正文"/></DataTrigger>
+                                </Style.Triggers>
+                            </Style></TextBlock.Style>
+                        </TextBlock>
+                        <TextBlock Text="{Binding Type}" Style="{StaticResource EmptyAware}"/>
+                        <TextBlock Text="必填" Foreground="{StaticResource AmberBrush}" FontSize="12" Visibility="{Binding Required, Converter={StaticResource BoolVisibility}}"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock Text="{Binding Description}" TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding Constraints}" Style="{StaticResource EmptyAware}" Margin="0,3,0,0"/>
+                        <TextBlock Text="{Binding Example, StringFormat='示例 {0}'}" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,3,0,0">
+                            <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                                <Style.Triggers><DataTrigger Binding="{Binding Example}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                            </Style></TextBlock.Style>
+                        </TextBlock>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </DataTemplate>
+        <DataTemplate x:Key="DocExample">
+            <StackPanel Margin="0,0,0,8">
+                <DockPanel Margin="0,0,0,3">
+                    <Button DockPanel.Dock="Right" Content="复制" Style="{StaticResource LinkButton}" Click="CopyDocumentExample" MinHeight="25"/>
+                    <TextBlock Text="{Binding Label}" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0"/>
+                </DockPanel>
+                <TextBox Text="{Binding Text, Mode=OneWay}" Style="{StaticResource DocCode}"/>
+            </StackPanel>
+        </DataTemplate>
+        <DataTemplate x:Key="DocFields">
+            <StackPanel Margin="0,0,0,9">
+                <TextBlock Text="{Binding MediaType}" FontFamily="Consolas" FontWeight="SemiBold" Margin="0,0,0,7"/>
+                <ItemsControl ItemsSource="{Binding Fields}" ItemTemplate="{StaticResource DocParameterRow}"/>
+                <Expander Header="查看 JSON Schema" Style="{StaticResource DocExpander}" Margin="0,6,0,0">
+                    <TextBox Text="{Binding Schema, Mode=OneWay}" Style="{StaticResource DocCode}"/>
+                </Expander>
+            </StackPanel>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Grid Background="{StaticResource CanvasBrush}">
+        <Grid x:Name="ApiContent" Margin="25,20,25,19">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <DockPanel Margin="0,0,0,9">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="LogRefresh" Content="刷新" Click="SearchLogs" Visibility="Collapsed" MinWidth="76" Margin="0,0,16,0"/>
+                    <StackPanel Orientation="Horizontal">
+                        <StackPanel.Style>
+                            <Style TargetType="StackPanel">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsSelected, ElementName=ApiServiceTab}" Value="True">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
+                        <TextBlock Text="API 服务" VerticalAlignment="Center" Margin="0,0,11,0"/>
+                        <Ellipse x:Name="ServiceDot" Width="9" Height="9" Fill="{StaticResource MutedBrush}" Margin="0,0,7,0"/>
+                        <TextBlock x:Name="ServiceLabel" VerticalAlignment="Center" Text="已停用"/>
+                    </StackPanel>
+                </StackPanel>
+                <TextBlock Text="API 管理" Style="{StaticResource PageTitle}" FontSize="29"/>
+            </DockPanel>
+            <TabControl x:Name="ApiNavigation" Grid.Row="1" Style="{StaticResource ApiTabs}" SelectionChanged="NavigationChanged">
+                <TabItem x:Name="ApiServiceTab" Header="服务">
+                    <Grid>
+                        <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                        <ScrollViewer x:Name="ServiceEditor" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel>
+                                <Border Style="{StaticResource ApiSettingsCard}" Padding="18,13">
+                                    <DockPanel>
+                                        <CheckBox x:Name="ServiceSwitch" DockPanel.Dock="Right" Style="{StaticResource ApiSwitch}"
+                                                  Click="ServiceSwitchClicked" AutomationProperties.Name="启用 API 服务" VerticalAlignment="Center"
+                                                  ToolTip="按已保存的服务配置启停 API。"/>
+                                        <Button x:Name="RetryServiceButton" DockPanel.Dock="Right" Content="重试启动"
+                                                Click="RetryServiceStart" Margin="8,0,12,0" Visibility="Collapsed"/>
+                                        <DockPanel VerticalAlignment="Center">
+                                            <TextBlock DockPanel.Dock="Left" Text="API 服务" Style="{StaticResource SectionTitle}" Margin="0,0,14,0" VerticalAlignment="Center"/>
+                                            <Border Background="{StaticResource InputBrush}" BorderBrush="{StaticResource BorderBrush}"
+                                                    BorderThickness="1" CornerRadius="12" Padding="9,3" HorizontalAlignment="Left">
+                                                <DockPanel>
+                                                    <Ellipse DockPanel.Dock="Left" Width="7" Height="7" Margin="0,0,6,0" VerticalAlignment="Center"
+                                                             Fill="{Binding Fill, ElementName=ServiceDot}"/>
+                                                    <TextBlock Text="{Binding Text, ElementName=ServiceLabel}" Style="{StaticResource SecondaryText}"
+                                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                                               ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                                                </DockPanel>
+                                            </Border>
+                                        </DockPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Grid>
+                                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <Border Style="{StaticResource ApiSettingsCard}">
+                                            <StackPanel>
+                                                <TextBlock Text="服务与监听" Style="{StaticResource SectionTitle}" Margin="0,0,0,14"/>
+                                                <StackPanel Style="{StaticResource ApiSettingsRow}">
+                                                    <TextBlock Text="监听地址" Style="{StaticResource ApiSettingsLabel}"/>
+                                                    <TextBox x:Name="ListenAddressInput" AutomationProperties.Name="监听地址"/>
+                                                </StackPanel>
+                                                <Grid Margin="0,0,0,14">
+                                                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                                    <StackPanel>
+                                                        <DockPanel Margin="0,0,0,6">
+                                                            <CheckBox x:Name="HttpPortSwitch" DockPanel.Dock="Right" Style="{StaticResource ApiSwitch}"
+                                                                      AutomationProperties.Name="启用 HTTP 监听"/>
+                                                            <TextBlock Text="HTTP 端口" Style="{StaticResource ApiSettingsLabel}" Margin="0" VerticalAlignment="Center"/>
+                                                        </DockPanel>
+                                                        <TextBox x:Name="HttpPortInput" AutomationProperties.Name="HTTP 端口"
+                                                                 IsEnabled="{Binding IsChecked, ElementName=HttpPortSwitch}"/>
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2">
+                                                        <DockPanel Margin="0,0,0,6">
+                                                            <CheckBox x:Name="HttpsPortSwitch" DockPanel.Dock="Right" Style="{StaticResource ApiSwitch}"
+                                                                      AutomationProperties.Name="启用 HTTPS 监听" Click="CheckLocalCertificate"/>
+                                                            <TextBlock Text="HTTPS 端口" Style="{StaticResource ApiSettingsLabel}" Margin="0" VerticalAlignment="Center"/>
+                                                        </DockPanel>
+                                                        <TextBox x:Name="HttpsPortInput" AutomationProperties.Name="HTTPS 端口"
+                                                                 IsEnabled="{Binding IsChecked, ElementName=HttpsPortSwitch}"/>
+                                                    </StackPanel>
+                                                </Grid>
+                                                <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,0">
+                                                    <StackPanel>
+                                                        <DockPanel Margin="0,0,0,10">
+                                                            <TextBlock DockPanel.Dock="Right" Text="重启 API 后生效" FontSize="12"
+                                                                       Foreground="{StaticResource AmberBrush}" VerticalAlignment="Center"/>
+                                                            <TextBlock Text="连接超时" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                                        </DockPanel>
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                                            <StackPanel>
+                                                                <TextBlock Text="请求头超时" Style="{StaticResource ApiSettingsLabel}"/>
+                                                                <Grid>
+                                                                    <TextBox x:Name="RequestHeadersTimeoutInput" AutomationProperties.Name="请求头超时（秒）" MaxLength="6" Padding="9,5,35,5"/>
+                                                                    <TextBlock Text="秒" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0"
+                                                                               Foreground="{StaticResource MutedBrush}" IsHitTestVisible="False"/>
+                                                                </Grid>
+                                                            </StackPanel>
+                                                            <StackPanel Grid.Column="2">
+                                                                <TextBlock Text="空闲连接超时" Style="{StaticResource ApiSettingsLabel}"/>
+                                                                <Grid>
+                                                                    <TextBox x:Name="KeepAliveTimeoutInput" AutomationProperties.Name="空闲连接超时（秒）" MaxLength="6" Padding="9,5,35,5"/>
+                                                                    <TextBlock Text="秒" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0"
+                                                                               Foreground="{StaticResource MutedBrush}" IsHitTestVisible="False"/>
+                                                                </Grid>
+                                                            </StackPanel>
+                                                        </Grid>
+                                                    </StackPanel>
+                                                </Border>
+                                            </StackPanel>
+                                        </Border>
+                                        <Border Style="{StaticResource ApiSettingsCard}">
+                                            <StackPanel>
+                                                <DockPanel Margin="0,0,0,14">
+                                                    <Button DockPanel.Dock="Right" Content="检测证书" Click="CheckLocalCertificate" Margin="8,0,0,0"/>
+                                                    <TextBlock Text="HTTPS 证书" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
+                                                </DockPanel>
+                                                <StackPanel Style="{StaticResource ApiSettingsRow}">
+                                                    <TextBlock Text="本地证书" Style="{StaticResource ApiSettingsLabel}"/>
+                                                    <ComboBox x:Name="CertificateSelection" DisplayMemberPath="Label" SelectionChanged="CertificateChanged"
+                                                              AutomationProperties.Name="本地证书"/>
+                                                    <WrapPanel Margin="0,8,0,0">
+                                                        <StackPanel Orientation="Horizontal" Margin="0,0,16,0">
+                                                            <Ellipse Width="7" Height="7" Margin="0,0,6,0" VerticalAlignment="Center"
+                                                                     Fill="{Binding Foreground, ElementName=CertificateAvailability}"/>
+                                                            <TextBlock x:Name="CertificateAvailability" Text="未选择证书" Foreground="{StaticResource AmberBrush}"
+                                                                       AutomationProperties.LiveSetting="Polite"/>
+                                                        </StackPanel>
+                                                        <StackPanel Orientation="Horizontal" Visibility="{Binding Visibility, ElementName=CertificateTrust}">
+                                                            <Ellipse Width="7" Height="7" Margin="0,0,6,0" VerticalAlignment="Center"
+                                                                     Fill="{Binding Foreground, ElementName=CertificateTrust}"/>
+                                                            <TextBlock x:Name="CertificateTrust" Style="{StaticResource EmptyAware}"/>
+                                                        </StackPanel>
+                                                    </WrapPanel>
+                                                </StackPanel>
+                                                <StackPanel Style="{StaticResource ApiSettingsRow}">
+                                                    <TextBlock Text="访问主机" Style="{StaticResource ApiSettingsLabel}"/>
+                                                    <Grid>
+                                                        <TextBox x:Name="CertificateHostInput" AutomationProperties.Name="HTTPS 访问主机"
+                                                                 MaxLength="253" ToolTip="填写实际访问的主机名或 IP 地址。留空时按监听地址检测。"/>
+                                                        <TextBlock Text="留空时使用监听地址" IsHitTestVisible="False" Margin="9,0,0,0" VerticalAlignment="Center">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock" BasedOn="{StaticResource MutedText}">
+                                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                                    <Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=CertificateHostInput}" Value="">
+                                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                                    </DataTrigger></Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                    </Grid>
+                                                </StackPanel>
+                                                <Grid Margin="0,0,0,14">
+                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                    <StackPanel>
+                                                        <TextBlock Text="证书地址" Style="{StaticResource ApiSettingsLabel}"/>
+                                                        <TextBlock x:Name="CertificateAddresses" Text="—" TextWrapping="Wrap"
+                                                                   ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2">
+                                                        <TextBlock Text="到期日期" Style="{StaticResource ApiSettingsLabel}"/>
+                                                        <TextBlock x:Name="CertificateExpiry" Text="—"/>
+                                                    </StackPanel>
+                                                </Grid>
+                                                <WrapPanel Margin="0,0,0,8">
+                                                    <Button Content="生成证书" Click="OpenCertificateGeneration" Margin="0,0,8,4"/>
+                                                    <Button Content="导入 PFX" Click="OpenCertificateImport" Margin="0,0,8,4"/>
+                                                    <Button x:Name="TrustCertificateButton" Content="信任此证书" Click="TrustLocalCertificate"
+                                                            IsEnabled="False" Margin="0,0,0,4"/>
+                                                </WrapPanel>
+                                                <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,0">
+                                                    <DockPanel LastChildFill="False">
+                                                        <Button x:Name="ExportCertificateButton" DockPanel.Dock="Left" Style="{StaticResource ApiAction}"
+                                                                Content="导出公共证书" Click="ExportLocalCertificate" IsEnabled="False"/>
+                                                        <Button x:Name="TestHttpsButton" DockPanel.Dock="Right" Content="测试 HTTPS" Click="TestLocalHttps"/>
+                                                    </DockPanel>
+                                                </Border>
+                                                <TextBlock x:Name="CertificateDiagnostic" Style="{StaticResource EmptyAware}" Margin="0,8,0,0"
+                                                           AutomationProperties.LiveSetting="Polite"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <Border Style="{StaticResource ApiSettingsCard}">
+                                            <Expander Header="本机 ADB 维护" Style="{StaticResource ApiOptions}" Margin="0">
+                                                <StackPanel Margin="0,10,0,0">
+                                                    <TextBlock Text="在本机诊断 ADB 服务和发现状态。设备系统维护使用本机 Platform Tools。"
+                                                               Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                                    <ComboBox x:Name="LocalAdbChoices" DisplayMemberPath="Label"
+                                                              AutomationProperties.Name="本机 ADB 诊断命令"/>
+                                                    <WrapPanel HorizontalAlignment="Right" Margin="0,8,0,0">
+                                                        <Button Content="打开工具目录" Click="OpenAdbTools" Margin="0,0,8,0"/>
+                                                        <Button x:Name="RunLocalAdbButton" Content="运行诊断" Click="RunLocalAdb"/>
+                                                    </WrapPanel>
+                                                    <TextBox x:Name="LocalAdbOutput" FontFamily="Consolas" TextWrapping="Wrap"
+                                                             IsReadOnly="True" MinHeight="42" MaxHeight="160" VerticalScrollBarVisibility="Auto"
+                                                             Margin="0,8,0,0" AutomationProperties.Name="本机 ADB 诊断输出"/>
+                                                </StackPanel>
+                                            </Expander>
+                                        </Border>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <Border Style="{StaticResource ApiSettingsCard}">
+                                            <StackPanel>
+                                                <DockPanel Margin="0,0,0,14">
+                                                    <Button x:Name="WireGuardConfigurationButton" DockPanel.Dock="Right" Content="配置向导"
+                                                            Click="OpenWireGuardWizard" Margin="8,0,0,0"/>
+                                                    <TextBlock Text="WireGuard 私网连接" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
+                                                </DockPanel>
+                                                <Border Background="{StaticResource InputBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+                                                        CornerRadius="7" Padding="12,10" Margin="0,0,0,14">
+                                                    <UniformGrid Columns="3">
+                                                        <StackPanel>
+                                                            <TextBlock Text="客户端" Style="{StaticResource ApiSettingsLabel}"/>
+                                                            <TextBlock x:Name="WireGuardClientState" Text="待检测" FontSize="15" FontWeight="SemiBold"
+                                                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                                                        </StackPanel>
+                                                        <StackPanel>
+                                                            <TextBlock Text="隧道握手" Style="{StaticResource ApiSettingsLabel}"/>
+                                                            <TextBlock x:Name="WireGuardHandshakeState" Text="待配置" FontSize="15" FontWeight="SemiBold"/>
+                                                        </StackPanel>
+                                                        <StackPanel>
+                                                            <TextBlock Text="云端验收" Style="{StaticResource ApiSettingsLabel}"/>
+                                                            <TextBlock x:Name="WireGuardCloudState" Text="待验收" FontSize="15" FontWeight="SemiBold"
+                                                                       Foreground="{StaticResource AmberBrush}"/>
+                                                        </StackPanel>
+                                                    </UniformGrid>
+                                                </Border>
+                                                <Grid Margin="0,0,0,14">
+                                                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                                                        <TextBlock Text="云服务器" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                                        <TextBlock x:Name="WireGuardCloudAddress" Text="—" Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Center"/>
+                                                    </StackPanel>
+                                                    <DockPanel Grid.Column="1" VerticalAlignment="Center">
+                                                        <Border DockPanel.Dock="Left" Width="16" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" VerticalAlignment="Center"/>
+                                                        <Border DockPanel.Dock="Right" Width="16" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" VerticalAlignment="Center"/>
+                                                        <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="10" Padding="8,2">
+                                                            <TextBlock Text="WireGuard" FontSize="12" Foreground="{StaticResource MutedBrush}"/>
+                                                        </Border>
+                                                    </DockPanel>
+                                                    <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Center">
+                                                        <TextBlock Text="Windows" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                                        <TextBlock x:Name="WireGuardLocalAddress" Text="—" Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </Grid>
+                                                <StackPanel Style="{StaticResource ApiSettingsRow}">
+                                                    <TextBlock Text="API 地址" Style="{StaticResource ApiSettingsLabel}"/>
+                                                    <Border Background="{StaticResource InputBrush}" BorderBrush="{StaticResource BorderBrush}"
+                                                            BorderThickness="1" CornerRadius="6" Padding="9,2">
+                                                        <DockPanel>
+                                                            <Button x:Name="WireGuardCopyAddressButton" DockPanel.Dock="Right" Content="复制"
+                                                                    Style="{StaticResource ApiAction}" Click="CopyWireGuardApiAddress" MinHeight="28" Margin="6,0,0,0"/>
+                                                            <TextBlock x:Name="WireGuardApiAddress" Text="—" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                                                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                                                        </DockPanel>
+                                                    </Border>
+                                                </StackPanel>
+                                                <WrapPanel HorizontalAlignment="Right" Margin="0,0,0,12">
+                                                    <Button x:Name="WireGuardConnectionButton" Content="检查连接" Click="CheckWireGuardConnection" Margin="0,0,8,0"/>
+                                                    <Button x:Name="WireGuardCloudVerificationButton" Content="云端验收" Style="{StaticResource Primary}" Click="VerifyWireGuardFromCloud"/>
+                                                </WrapPanel>
+                                                <Expander Header="隧道管理" Style="{StaticResource ApiOptions}" Margin="0">
+                                                    <WrapPanel Margin="0,8,0,0">
+                                                        <Button x:Name="WireGuardRestoreListenerButton" Content="恢复原监听" Click="RestoreWireGuardListener" Margin="0,0,8,0"/>
+                                                        <Button x:Name="WireGuardStopTunnelButton" Content="停止隧道" Click="StopWireGuardTunnel"/>
+                                                    </WrapPanel>
+                                                </Expander>
+                                            </StackPanel>
+                                        </Border>
+                                        <Border Style="{StaticResource ApiSettingsCard}">
+                                            <StackPanel>
+                                                <DockPanel Margin="0,0,0,14">
+                                                    <TextBlock x:Name="PublicState" DockPanel.Dock="Right" Text="未配置"
+                                                               Style="{StaticResource SecondaryText}" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                                    <TextBlock Text="公网连接" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
+                                                </DockPanel>
+                                                <StackPanel Style="{StaticResource ApiSettingsRow}">
+                                                    <TextBlock Text="公网 HTTPS 地址" Style="{StaticResource ApiSettingsLabel}"/>
+                                                    <Grid>
+                                                        <TextBox x:Name="PublicUrlInput" AutomationProperties.Name="公网 HTTPS 地址" TextChanged="PublicUrlChanged"/>
+                                                        <TextBlock Text="https://api.example.com" IsHitTestVisible="False" Margin="9,0,0,0" VerticalAlignment="Center">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock" BasedOn="{StaticResource MutedText}">
+                                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                                    <Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=PublicUrlInput}" Value="">
+                                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                                    </DataTrigger></Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                    </Grid>
+                                                </StackPanel>
+                                                <TextBlock Text="受信代理 IP" Style="{StaticResource ApiSettingsLabel}"/>
+                                                <DockPanel>
+                                                    <Button x:Name="DiagnosticButton" DockPanel.Dock="Right" Content="检测连通性" Click="CheckConnection" Margin="10,0,0,0"/>
+                                                    <Grid>
+                                                        <TextBox x:Name="ProxyInput" AutomationProperties.Name="受信代理 IP"/>
+                                                        <TextBlock Text="选填" IsHitTestVisible="False" Margin="9,0,0,0" VerticalAlignment="Center">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock" BasedOn="{StaticResource MutedText}">
+                                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                                    <Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=ProxyInput}" Value="">
+                                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                                    </DataTrigger></Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                    </Grid>
+                                                </DockPanel>
+                                                <TextBlock x:Name="PublicDiagnostic" Style="{StaticResource EmptyAware}" Margin="0,8,0,0"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </ScrollViewer>
+                        <Border Grid.Row="1" Style="{StaticResource ApiSettingsFooter}">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="12,0,0,0">
+                                    <Button x:Name="DiscardConnectionButton" Content="放弃修改" Click="DiscardConnectionSettings" MinWidth="106" Margin="0,0,9,0"/>
+                                    <Button x:Name="SaveConnectionButton" Content="保存配置" Style="{StaticResource Primary}" Click="SaveConnectionClicked" MinWidth="106"/>
+                                </StackPanel>
+                                <TextBlock x:Name="ServicePageFeedback" Style="{StaticResource EmptyAware}" VerticalAlignment="Center"
+                                           AutomationProperties.LiveSetting="Polite"/>
+                            </DockPanel>
+                        </Border>
+                    </Grid>
+                </TabItem>
+                <TabItem x:Name="ApiConfigurationTab" Header="基础配置">
+                    <Grid>
+                        <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                        <ScrollViewer x:Name="ConfigurationEditor" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <Border Style="{StaticResource ApiSettingsCard}">
+                                        <StackPanel>
+                                            <TextBlock Text="APK 上传" Style="{StaticResource SectionTitle}" Margin="0,0,0,16"/>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                                <StackPanel>
+                                                    <TextBlock Text="上传类型" Style="{StaticResource ApiSettingsLabel}"/>
+                                                    <TextBox Text="APK（.apk）" IsReadOnly="True" IsTabStop="False"
+                                                             AutomationProperties.Name="上传类型" ToolTip="每次上传一个已签名 APK，使用 multipart/form-data 的 file 字段。拆分组件需额外授权。"/>
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="2">
+                                                    <TextBlock Text="单文件大小上限" Style="{StaticResource ApiSettingsLabel}"/>
+                                                    <Grid>
+                                                        <TextBox x:Name="UploadLimitInput" AutomationProperties.Name="单文件大小上限（MiB）"
+                                                                 ToolTip="请输入以 MiB 为单位的正整数。" MaxLength="10" Padding="9,5,42,5"/>
+                                                        <TextBlock Text="MiB" Style="{StaticResource SecondaryText}" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                                   Margin="0,0,9,0" IsHitTestVisible="False"/>
+                                                    </Grid>
+                                                </StackPanel>
+                                            </Grid>
+                                            <WrapPanel Margin="0,10,0,0">
+                                                <Button Content="256 MiB" Tag="256" Click="SetUploadPreset" Margin="0,0,8,0">
+                                                    <Button.Style>
+                                                        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding Text, ElementName=UploadLimitInput}" Value="256">
+                                                                    <Setter Property="Background" Value="{StaticResource BlueBrush}"/>
+                                                                    <Setter Property="BorderBrush" Value="{StaticResource BlueBrush}"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Button.Style>
+                                                </Button>
+                                                <Button Content="512 MiB" Tag="512" Click="SetUploadPreset" Margin="0,0,8,0">
+                                                    <Button.Style>
+                                                        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding Text, ElementName=UploadLimitInput}" Value="512">
+                                                                    <Setter Property="Background" Value="{StaticResource BlueBrush}"/>
+                                                                    <Setter Property="BorderBrush" Value="{StaticResource BlueBrush}"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Button.Style>
+                                                </Button>
+                                                <Button Content="自定义" Click="SetCustomUploadLimit"/>
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Style="{StaticResource ApiSettingsCard}">
+                                        <StackPanel>
+                                            <DockPanel Margin="0,0,0,14">
+                                                <Button x:Name="CheckToolsButton" DockPanel.Dock="Right" Content="重新检测" Click="CheckApkToolPaths" Margin="8,0,0,0"/>
+                                                <TextBlock Text="APK 验签环境" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"
+                                                           ToolTip="统一校验 APK 的格式、签名和受保护应用。"/>
+                                            </DockPanel>
+                                            <Border Background="{StaticResource InputBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                                    <TextBlock Text="Java" VerticalAlignment="Center" Margin="10,9,8,9"/>
+                                                    <StackPanel Grid.Column="1" Margin="8,7,10,7">
+                                                        <DockPanel>
+                                                            <Ellipse DockPanel.Dock="Left" Width="8" Height="8" Margin="0,0,6,0" VerticalAlignment="Center"
+                                                                     Fill="{Binding Foreground, ElementName=JavaToolState}"/>
+                                                            <TextBlock x:Name="JavaToolState" Text="待检测" TextWrapping="Wrap"/>
+                                                        </DockPanel>
+                                                        <TextBlock x:Name="JavaToolDetail" Style="{StaticResource EmptyAware}"/>
+                                                    </StackPanel>
+                                                    <Border Grid.Row="1" Grid.ColumnSpan="2" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" VerticalAlignment="Top"/>
+                                                    <TextBlock Grid.Row="1" Text="Android Build Tools" VerticalAlignment="Center" Margin="10,9,8,9"/>
+                                                    <StackPanel Grid.Row="1" Grid.Column="1" Margin="8,7,10,7">
+                                                        <DockPanel>
+                                                            <Ellipse DockPanel.Dock="Left" Width="8" Height="8" Margin="0,0,6,0" VerticalAlignment="Center"
+                                                                     Fill="{Binding Foreground, ElementName=BuildToolState}"/>
+                                                            <TextBlock x:Name="BuildToolState" Text="待检测" TextWrapping="Wrap"/>
+                                                        </DockPanel>
+                                                        <TextBlock x:Name="BuildToolDetail" Style="{StaticResource EmptyAware}"/>
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Border>
+                                            <WrapPanel Margin="0,12,0,0">
+                                                <Button x:Name="InstallToolsButton" Content="自动检查并安装"
+                                                        Click="InstallApkTools" Margin="0,0,8,0"
+                                                        ToolTip="路径留空时自动检测并安装缺失组件。"/>
+                                                <Button Content="手动配置" Click="OpenToolPaths"/>
+                                            </WrapPanel>
+                                            <ProgressBar x:Name="ApkToolsProgress" IsIndeterminate="True" Height="4"
+                                                         Visibility="Collapsed" Foreground="{StaticResource BlueBrush}" Margin="0,12,0,0"/>
+                                            <TextBlock x:Name="ApkToolsStatus" Style="{StaticResource EmptyAware}" Margin="0,8,0,0"
+                                                       AutomationProperties.LiveSetting="Polite"/>
+                                            <Expander x:Name="ApkToolsOptions" Header="验签工具路径" Style="{StaticResource ApiOptions}" Visibility="Collapsed" Margin="0,12,0,0">
+                                                <StackPanel Margin="0,7,0,0">
+                                                    <TextBlock Text="Android SDK Build Tools 目录" Style="{StaticResource ApiSettingsLabel}"/>
+                                                    <TextBox x:Name="BuildToolsInput" AutomationProperties.Name="APK 验签工具目录（Android Build Tools）" Margin="0,0,0,9"/>
+                                                    <TextBlock Text="Java 路径" Style="{StaticResource ApiSettingsLabel}"/>
+                                                    <TextBox x:Name="JavaInput" AutomationProperties.Name="Java 路径（java.exe）"/>
+                                                </StackPanel>
+                                            </Expander>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Style="{StaticResource ApiSettingsCard}">
+                                        <StackPanel>
+                                            <TextBlock Text="批量安装" Style="{StaticResource SectionTitle}" Margin="0,0,0,16"/>
+                                            <Expander Style="{StaticResource ApiOptions}" ToolTip="所选设备优先供手机执行器使用。">
+                                                <Expander.Header>
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <TextBlock Text="执行器优先设备"/>
+                                                        <TextBlock x:Name="ExecutorPrioritySummary" Text="选择设备" Style="{StaticResource MutedText}" Margin="10,0,0,0"/>
+                                                    </StackPanel>
+                                                </Expander.Header>
+                                                <ListBox x:Name="ExecutorPriorityChoices" Style="{StaticResource ApiList}" DisplayMemberPath="Label"
+                                                         SelectionMode="Multiple" MinHeight="54" MaxHeight="116" Margin="0,6,0,0"
+                                                         SelectionChanged="ExecutorPrioritySelectionChanged" AutomationProperties.Name="执行器优先设备"/>
+                                            </Expander>
+                                            <TextBlock x:Name="BatchLimits" Style="{StaticResource SecondaryText}" Margin="0,5,0,0"/>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <Border Style="{StaticResource ApiSettingsCard}">
+                                        <StackPanel>
+                                            <DockPanel Margin="0,0,0,14">
+                                                <Button DockPanel.Dock="Right" Content="恢复默认" Tag="requests" Click="RestoreRuntimeDefaults" Margin="12,0,0,0"/>
+                                                <TextBlock Text="请求限制" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
+                                            </DockPanel>
+                                            <UniformGrid Columns="2" Margin="0,0,-12,0">
+                                                <StackPanel Margin="0,0,12,10">
+                                                    <TextBlock Text="普通请求并发" Style="{StaticResource ApiSettingsLabel}"/>
+                                                    <TextBox x:Name="RequestConcurrencyInput" AutomationProperties.Name="普通请求并发" MaxLength="6"/>
+                                                </StackPanel>
+                                                <StackPanel Margin="0,0,12,10">
+                                                    <TextBlock Text="上传并发" Style="{StaticResource ApiSettingsLabel}"/>
+                                                    <TextBox x:Name="UploadConcurrencyInput" AutomationProperties.Name="上传并发" MaxLength="6"/>
+                                                </StackPanel>
+                                                <StackPanel Margin="0,0,12,10">
+                                                    <TextBlock Text="即时 ADB SSE" Style="{StaticResource ApiSettingsLabel}"/>
+                                                    <TextBox x:Name="InstantStreamConcurrencyInput" AutomationProperties.Name="即时 ADB SSE" MaxLength="6"/>
+                                                </StackPanel>
+                                                <StackPanel Margin="0,0,12,10">
+                                                    <TextBlock Text="JSON 请求体上限" Style="{StaticResource ApiSettingsLabel}"/>
+                                                    <Grid>
+                                                        <TextBox x:Name="MaxJsonBodyKiBInput" AutomationProperties.Name="JSON 请求体上限（KiB）" MaxLength="6" Padding="9,5,35,5"/>
+                                                        <TextBlock Text="KiB" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0"
+                                                                   Foreground="{StaticResource MutedBrush}" IsHitTestVisible="False"/>
+                                                    </Grid>
+                                                </StackPanel>
+                                            </UniformGrid>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Style="{StaticResource ApiSettingsCard}">
+                                        <StackPanel>
+                                            <DockPanel Margin="0,0,0,14">
+                                                <Button DockPanel.Dock="Right" Content="恢复默认" Tag="callbacks" Click="RestoreRuntimeDefaults" Margin="12,0,0,0"/>
+                                                <TextBlock Text="回调策略" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
+                                            </DockPanel>
+                                            <UniformGrid Columns="3" Margin="0,0,-12,0">
+                                                <StackPanel Margin="0,0,12,10">
+                                                    <TextBlock Text="连接超时" Style="{StaticResource ApiSettingsLabel}"/>
+                                                    <Grid>
+                                                        <TextBox x:Name="CallbackConnectTimeoutInput" AutomationProperties.Name="连接超时（秒）" MaxLength="6" Padding="9,5,35,5"/>
+                                                        <TextBlock Text="秒" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0"
+                                                                   Foreground="{StaticResource MutedBrush}" IsHitTestVisible="False"/>
+                                                    </Grid>
+                                                </StackPanel>
+                                                <StackPanel Margin="0,0,12,10">
+                                                    <TextBlock Text="总超时" Style="{StaticResource ApiSettingsLabel}"/>
+                                                    <Grid>
+                                                        <TextBox x:Name="CallbackTimeoutInput" AutomationProperties.Name="总超时（秒）" MaxLength="6" Padding="9,5,35,5"/>
+                                                        <TextBlock Text="秒" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0"
+                                                                   Foreground="{StaticResource MutedBrush}" IsHitTestVisible="False"/>
+                                                    </Grid>
+                                                </StackPanel>
+                                                <StackPanel Margin="0,0,12,10">
+                                                    <TextBlock Text="投递并发" Style="{StaticResource ApiSettingsLabel}"/>
+                                                    <TextBox x:Name="CallbackConcurrencyInput" AutomationProperties.Name="投递并发" MaxLength="6"/>
+                                                </StackPanel>
+                                                <StackPanel Margin="0,0,12,10">
+                                                    <TextBlock Text="响应记录上限" Style="{StaticResource ApiSettingsLabel}" ToolTip="单次回调的 JSON 响应记录上限"/>
+                                                    <Grid>
+                                                        <TextBox x:Name="CallbackResponseKiBInput" AutomationProperties.Name="JSON 响应记录上限（KiB）" MaxLength="6" Padding="9,5,35,5"/>
+                                                        <TextBlock Text="KiB" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0"
+                                                                   Foreground="{StaticResource MutedBrush}" IsHitTestVisible="False"/>
+                                                    </Grid>
+                                                </StackPanel>
+                                                <StackPanel Margin="0,0,12,10">
+                                                    <TextBlock Text="待投递队列上限" Style="{StaticResource ApiSettingsLabel}"/>
+                                                    <Grid>
+                                                        <TextBox x:Name="CallbackQueueLimitInput" AutomationProperties.Name="待投递队列上限（条）" MaxLength="6" Padding="9,5,35,5"/>
+                                                        <TextBlock Text="条" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0"
+                                                                   Foreground="{StaticResource MutedBrush}" IsHitTestVisible="False"/>
+                                                    </Grid>
+                                                </StackPanel>
+                                                <Button Content="设置回调地址" Click="OpenCallbackKeySettings" Style="{StaticResource ApiAction}"
+                                                        ToolTip="在 API 密钥中设置回调地址" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="0,0,12,10"/>
+                                            </UniformGrid>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Style="{StaticResource ApiSettingsCard}">
+                                        <StackPanel>
+                                            <DockPanel Margin="0,0,0,14">
+                                                <Button DockPanel.Dock="Right" Content="恢复默认" Tag="logs" Click="RestoreRuntimeDefaults" Margin="12,0,0,0"/>
+                                                <TextBlock Text="日志保留" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
+                                            </DockPanel>
+                                            <UniformGrid Columns="3" Margin="0,0,-12,0">
+                                                <StackPanel Margin="0,0,12,10">
+                                                    <TextBlock Text="请求日志" Style="{StaticResource ApiSettingsLabel}"/>
+                                                    <Grid>
+                                                        <TextBox x:Name="RequestLogLimitInput" AutomationProperties.Name="请求日志（条）" MaxLength="6" Padding="9,5,35,5"/>
+                                                        <TextBlock Text="条" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0"
+                                                                   Foreground="{StaticResource MutedBrush}" IsHitTestVisible="False"/>
+                                                    </Grid>
+                                                </StackPanel>
+                                                <StackPanel Margin="0,0,12,10">
+                                                    <TextBlock Text="已结束回调日志" Style="{StaticResource ApiSettingsLabel}"/>
+                                                    <Grid>
+                                                        <TextBox x:Name="CallbackLogLimitInput" AutomationProperties.Name="已结束回调日志（条）" MaxLength="6" Padding="9,5,35,5"/>
+                                                        <TextBlock Text="条" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0"
+                                                                   Foreground="{StaticResource MutedBrush}" IsHitTestVisible="False"/>
+                                                    </Grid>
+                                                </StackPanel>
+                                                <StackPanel Margin="0,0,12,10">
+                                                    <TextBlock Text="单段日志内容上限" Style="{StaticResource ApiSettingsLabel}"/>
+                                                    <Grid>
+                                                        <TextBox x:Name="LogContentKiBInput" AutomationProperties.Name="单段日志内容上限（KiB）" MaxLength="6" Padding="9,5,35,5"/>
+                                                        <TextBlock Text="KiB" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0"
+                                                                   Foreground="{StaticResource MutedBrush}" IsHitTestVisible="False"/>
+                                                    </Grid>
+                                                </StackPanel>
+                                            </UniformGrid>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </Grid>
+                        </ScrollViewer>
+                        <Border Grid.Row="1" Style="{StaticResource ApiSettingsFooter}">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="12,0,0,0">
+                                    <Button x:Name="DiscardConfigurationButton" Content="放弃修改" Click="DiscardConfigurationSettings" MinWidth="106" Margin="0,0,9,0"/>
+                                    <Button x:Name="SaveConfigurationButton" Content="保存配置" Style="{StaticResource Primary}" Click="SaveConfigurationClicked" MinWidth="106"/>
+                                </StackPanel>
+                                <TextBlock x:Name="ConfigurationPageFeedback" Style="{StaticResource EmptyAware}" VerticalAlignment="Center"
+                                           AutomationProperties.LiveSetting="Polite"/>
+                            </DockPanel>
+                        </Border>
+                    </Grid>
+                </TabItem>
+                <TabItem x:Name="AdbCommandTab" Header="ADB 命令启停">
+                    <Grid x:Name="CommandEditor">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="0.24*" MinWidth="164" MaxWidth="238"/>
+                            <ColumnDefinition Width="14"/>
+                            <ColumnDefinition/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                        <Border Style="{StaticResource DocPanel}" Background="#0F202E" Padding="14">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Top" Text="命令分类" Style="{StaticResource SectionTitle}" FontSize="21" Margin="0,0,0,9"/>
+                                <TextBlock DockPanel.Dock="Top" Text="已启用 / 可设置" Style="{StaticResource SecondaryText}" Margin="0,0,0,9"
+                                           ToolTip="统计支持全局启停的命令。专用查询接口及仅本机命令不计入。"/>
+                                <ListBox x:Name="CommandCategories" SelectionChanged="CommandCategoryChanged" Background="Transparent"
+                                         BorderThickness="0" Padding="0" ItemContainerStyle="{StaticResource CommandCategoryRow}"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                         AutomationProperties.Name="ADB 命令分类">
+                                    <ListBox.ItemTemplate><DataTemplate>
+                                        <DockPanel>
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding CountLabel}" FontSize="13" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                        </DockPanel>
+                                    </DataTemplate></ListBox.ItemTemplate>
+                                </ListBox>
+                            </DockPanel>
+                        </Border>
+                        <Border Grid.Column="2" Style="{StaticResource DocPanel}">
+                            <Grid>
+                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+                                <StackPanel Margin="0,0,0,12">
+                                    <TextBlock Text="一级命令" Style="{StaticResource PageTitle}" FontSize="24" Margin="0,0,0,5"/>
+                                    <TextBlock Text="设置 API 可调用的 AOSP 一级命令。停用后，待执行的 API 任务会按当前设置重新校验。"
+                                               Style="{StaticResource SecondaryText}" Margin="0,0,0,13"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <Grid>
+                                            <TextBox x:Name="CommandSearch" TextChanged="CommandFiltersChanged" Padding="16,4,8,4" MinHeight="37"
+                                                     Background="#112535" AutomationProperties.Name="搜索 ADB 命令"/>
+                                            <TextBlock Text="&#xE721;" Style="{StaticResource Icon}" Foreground="{StaticResource MutedBrush}"
+                                                       Margin="11,0,0,0" IsHitTestVisible="False"/>
+                                            <TextBlock Text="搜索一级命令，如 adb install" Margin="35,0,0,0" VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis" IsHitTestVisible="False">
+                                                <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource MutedText}">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                    <Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=CommandSearch}" Value="">
+                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                    </DataTrigger></Style.Triggers>
+                                                </Style></TextBlock.Style>
+                                            </TextBlock>
+                                        </Grid>
+                                        <ComboBox x:Name="CommandStatusFilter" Grid.Column="1" SelectedIndex="0" MinWidth="122" Margin="9,0,0,0"
+                                                  SelectionChanged="CommandFiltersChanged" AutomationProperties.Name="筛选全局状态">
+                                            <ComboBoxItem Content="全部状态"/><ComboBoxItem Content="已启用"/><ComboBoxItem Content="已停用"/>
+                                            <ComboBoxItem Content="专用接口"/><ComboBoxItem Content="仅本机"/>
+                                        </ComboBox>
+                                        <ComboBox x:Name="CommandModeFilter" Grid.Column="2" SelectedIndex="0" MinWidth="120" Margin="9,0,0,0"
+                                                  SelectionChanged="CommandFiltersChanged" AutomationProperties.Name="筛选调用方式">
+                                            <ComboBoxItem Content="全部方式"/><ComboBoxItem Content="支持即时"/><ComboBoxItem Content="支持延时"/><ComboBoxItem Content="APK 专用"/>
+                                        </ComboBox>
+                                    </Grid>
+                                    <DockPanel Margin="0,10,0,0">
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                            <Button x:Name="CommandEnableSelected" Content="批量启用" Tag="enable" Click="ToggleSelectedCommands"
+                                                    IsEnabled="False" MinWidth="98"/>
+                                            <Button x:Name="CommandDisableSelected" Content="批量停用" Tag="disable" Click="ToggleSelectedCommands"
+                                                    IsEnabled="False" MinWidth="98" Margin="8,0,0,0"/>
+                                        </StackPanel>
+                                        <TextBlock x:Name="CommandResultCount" Style="{StaticResource SecondaryText}" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                </StackPanel>
+                                <Border Grid.Row="1" Background="#112535" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+                                        CornerRadius="6,6,0,0" Padding="10,9,19,9">
+                                    <Grid TextElement.FontWeight="SemiBold">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="30"/><ColumnDefinition Width="1.07*"/><ColumnDefinition Width="1.4*"/>
+                                            <ColumnDefinition Width="0.75*"/><ColumnDefinition Width="1.2*"/><ColumnDefinition Width="112"/>
+                                        </Grid.ColumnDefinitions>
+                                        <CheckBox x:Name="CommandSelectAll" Style="{StaticResource PermissionCheck}" IsThreeState="False" IsEnabled="False"
+                                                  ToolTip="全选当前筛选结果中的可切换命令" AutomationProperties.Name="全选当前筛选结果"
+                                                  Click="ToggleAllVisibleCommands" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+                                        <TextBlock Grid.Column="1" Text="命令" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="2" Text="用途" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="3" Text="支持方式" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="4" Text="推荐入口" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="5" Text="全局状态" VerticalAlignment="Center"/>
+                                    </Grid>
+                                </Border>
+                                <Grid Grid.Row="2">
+                                    <ScrollViewer x:Name="CommandScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                        <ItemsControl x:Name="CommandRows" AutomationProperties.Name="ADB 一级命令列表">
+                                            <ItemsControl.ItemTemplate><DataTemplate>
+                                                <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" Padding="10,7" MinHeight="50">
+                                                    <Border.Style><Style TargetType="Border">
+                                                        <Setter Property="Background" Value="Transparent"/>
+                                                        <Style.Triggers><DataTrigger Binding="{Binding Selected}" Value="True"><Setter Property="Background" Value="{StaticResource SelectedBrush}"/></DataTrigger></Style.Triggers>
+                                                    </Style></Border.Style>
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="30"/><ColumnDefinition Width="1.07*"/><ColumnDefinition Width="1.4*"/>
+                                                            <ColumnDefinition Width="0.75*"/><ColumnDefinition Width="1.2*"/><ColumnDefinition Width="112"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <CheckBox Style="{StaticResource PermissionCheck}" IsChecked="{Binding Selected, Mode=TwoWay}"
+                                                                  Visibility="{Binding Supported, Converter={StaticResource BoolVisibility}}"
+                                                                  AutomationProperties.Name="{Binding Name, StringFormat='选择 {0}'}"
+                                                                  Tag="selection" Click="CommandRowChanged" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+                                                        <TextBlock Grid.Column="1" Text="{Binding Name}" ToolTip="{Binding Name}" FontFamily="Consolas" FontSize="14"
+                                                                   FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="2" Text="{Binding Description}" Style="{StaticResource SecondaryText}"
+                                                                   Margin="0,0,9,0" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="3" Text="{Binding ModeLabel}" Style="{StaticResource SecondaryText}"
+                                                                   Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                                        <Grid Grid.Column="4" Margin="0,0,8,0">
+                                                            <Button Content="{Binding EndpointLabel}" ToolTip="{Binding EndpointLabel}" Style="{StaticResource LinkButton}"
+                                                                    AutomationProperties.Name="{Binding EndpointLabel, StringFormat='查看接口文档 {0}'}"
+                                                                    Visibility="{Binding HasDocument, Converter={StaticResource BoolVisibility}}"
+                                                                    HorizontalContentAlignment="Left" Padding="0,3" Click="OpenCommandDocument">
+                                                                <Button.ContentTemplate><DataTemplate>
+                                                                    <TextBlock Text="{Binding}" Foreground="{StaticResource LinkBrush}" TextWrapping="Wrap"/>
+                                                                </DataTemplate></Button.ContentTemplate>
+                                                            </Button>
+                                                            <TextBlock Text="{Binding EndpointLabel}" VerticalAlignment="Center">
+                                                                <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource SecondaryText}">
+                                                                    <Style.Triggers><DataTrigger Binding="{Binding HasDocument}" Value="True">
+                                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                                    </DataTrigger></Style.Triggers>
+                                                                </Style></TextBlock.Style>
+                                                            </TextBlock>
+                                                        </Grid>
+                                                        <StackPanel Grid.Column="5" Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <CheckBox Style="{StaticResource ApiSwitch}" IsChecked="{Binding Enabled, Mode=TwoWay}"
+                                                                      Visibility="{Binding Supported, Converter={StaticResource BoolVisibility}}"
+                                                                      AutomationProperties.Name="{Binding Name, StringFormat='全局启用 {0}'}"
+                                                                      Tag="enabled" Click="CommandRowChanged" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                                                            <TextBlock Text="{Binding Status}" VerticalAlignment="Center">
+                                                                <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource SecondaryText}">
+                                                                    <Style.Triggers><DataTrigger Binding="{Binding Enabled}" Value="True">
+                                                                        <Setter Property="Foreground" Value="{StaticResource GreenBrush}"/>
+                                                                    </DataTrigger></Style.Triggers>
+                                                                </Style></TextBlock.Style>
+                                                            </TextBlock>
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate></ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+                                    <TextBlock x:Name="CommandEmpty" Text="未找到匹配的命令" Style="{StaticResource SecondaryText}" IsHitTestVisible="False"
+                                               Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Grid>
+                            </Grid>
+                        </Border>
+                        <Border Grid.Row="1" Grid.ColumnSpan="3" Style="{StaticResource DocPanel}" Padding="14,9" Margin="0,12,0,0">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                                    <Button x:Name="CommandRevert" Content="撤销修改" Click="RevertCommandChanges" IsEnabled="False" MinWidth="100" Margin="0,0,8,0"/>
+                                    <Button x:Name="CommandSave" Content="保存命令设置" Style="{StaticResource Primary}"
+                                            Click="SaveCommandChanges" IsEnabled="False" MinWidth="126"/>
+                                </StackPanel>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock x:Name="CommandPending" Text="无未保存的修改" Style="{StaticResource SecondaryText}"/>
+                                    <TextBlock x:Name="CommandFeedback" Style="{StaticResource EmptyAware}" Margin="0,3,0,0" AutomationProperties.LiveSetting="Polite"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+                    </Grid>
+                </TabItem>
+                <TabItem x:Name="ApiKeysTab" Header="API 密钥">
+                    <Grid>
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <Button Content="＋ 创建 API Key" Style="{StaticResource Primary}" Padding="13,7"
+                                HorizontalAlignment="Right" Margin="0,2,0,16" Click="CreateKeyClicked"/>
+                        <Grid Grid.Row="1">
+                            <DataGrid x:Name="KeyGrid" RowHeight="42" ColumnHeaderHeight="42" VerticalAlignment="Top" MinHeight="108" AutomationProperties.Name="API 密钥列表">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="调用方" Binding="{Binding Name}" Width="1.1*" MinWidth="105"/>
+                                    <DataGridTextColumn Header="密钥" Binding="{Binding Mask}" Width="0.85*" MinWidth="85"/>
+                                    <DataGridTextColumn Header="设备范围" Binding="{Binding Scope}" Width="1.05*" MinWidth="95"/>
+                                    <DataGridTextColumn Header="有效期" Binding="{Binding Expiry}" Width="0.8*" MinWidth="105"/>
+                                    <DataGridTemplateColumn Header="状态" Width="0.65*" MinWidth="82">
+                                        <DataGridTemplateColumn.CellTemplate><DataTemplate>
+                                            <StackPanel Orientation="Horizontal">
+                                                <Ellipse Width="8" Height="8" Fill="{Binding StateBrush}" Margin="0,0,7,0"/>
+                                                <TextBlock Text="{Binding State}"/>
+                                            </StackPanel>
+                                        </DataTemplate></DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTemplateColumn Header="操作" Width="1.2*" MinWidth="172">
+                                        <DataGridTemplateColumn.CellTemplate><DataTemplate>
+                                            <StackPanel Orientation="Horizontal">
+                                                <Button Content="编辑权限" Style="{StaticResource ApiAction}" Click="EditKeyClicked" IsEnabled="{Binding CanEdit}" Margin="0,0,13,0"/>
+                                                <Button Content="{Binding ToggleLabel}" Style="{StaticResource ApiAction}" Click="ToggleKeyClicked" IsEnabled="{Binding CanToggle}"/>
+                                            </StackPanel>
+                                        </DataTemplate></DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                            <TextBlock x:Name="KeyEmpty" Text="还没有 API 密钥" Style="{StaticResource MutedText}" IsHitTestVisible="False"
+                                       HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,72,0,0"/>
+                        </Grid>
+                    </Grid>
+                </TabItem>
+                <TabItem x:Name="ApiDocumentationTab" Header="接口文档">
+                    <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="0.29*" MinWidth="208" MaxWidth="292"/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                        <Border Style="{StaticResource DocPanel}" Background="#0F202E">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Top" Text="接口目录" Style="{StaticResource SectionTitle}" FontSize="22" Margin="0,0,0,13"/>
+                                <Grid DockPanel.Dock="Top" Margin="0,0,0,11">
+                                    <TextBox x:Name="DocSearch" AutomationProperties.Name="搜索接口" TextChanged="DocumentSearchChanged"
+                                             Padding="16,4,15,4" MinHeight="39" Background="#112535"/>
+                                    <TextBlock Text="&#xE721;" Style="{StaticResource Icon}" Foreground="{StaticResource MutedBrush}" Margin="11,0,0,0" IsHitTestVisible="False"/>
+                                    <TextBlock Text="搜索接口" Margin="35,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                                        <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource MutedText}">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                            <Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=DocSearch}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                                        </Style></TextBlock.Style>
+                                    </TextBlock>
+                                    <Button Content="&#xE711;" HorizontalAlignment="Right" Margin="0,0,1,0" MinHeight="30"
+                                            Click="ClearDocumentSearch" ToolTip="清空搜索" AutomationProperties.Name="清空接口搜索">
+                                        <Button.Style><Style TargetType="Button" BasedOn="{StaticResource IconButton}">
+                                            <Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=DocSearch}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                                        </Style></Button.Style>
+                                    </Button>
+                                </Grid>
+                                <TextBlock x:Name="DocSearchMatches" DockPanel.Dock="Top" Style="{StaticResource EmptyAware}" Margin="2,0,0,5"/>
+                                <TreeView x:Name="DocTree" Background="Transparent" BorderThickness="0" Padding="0"
+                                          SelectedItemChanged="DocumentSelectionChanged" AutomationProperties.Name="接口目录"
+                                          ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+                            </DockPanel>
+                        </Border>
+                        <Border Grid.Column="2" Style="{StaticResource DocPanel}">
+                            <Grid>
+                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+                                <DockPanel Margin="0,0,0,15">
+                                    <Button DockPanel.Dock="Right" Click="ExportOpenApiClicked" Margin="10,0,0,0" VerticalAlignment="Top" MinHeight="38"
+                                            BorderBrush="{StaticResource LinkBrush}" AutomationProperties.Name="导出 OpenAPI JSON">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Style="{StaticResource Icon}" Text="&#xE896;" Margin="0,0,8,0"/>
+                                            <TextBlock Text="导出 OpenAPI JSON" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <StackPanel x:Name="DocTitleArea">
+                                        <WrapPanel VerticalAlignment="Center">
+                                            <TextBlock x:Name="DocHeading" Style="{StaticResource PageTitle}" FontSize="29" Margin="0,0,13,3" VerticalAlignment="Center"/>
+                                            <Border CornerRadius="5" Padding="10,4" Margin="0,0,10,3" VerticalAlignment="Center">
+                                                <Border.Style><Style TargetType="Border">
+                                                    <Setter Property="Background" Value="{StaticResource BlueBrush}"/>
+                                                    <Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=DocMethod}" Value="GET"><Setter Property="Background" Value="#1B544B"/></DataTrigger></Style.Triggers>
+                                                </Style></Border.Style>
+                                                <TextBlock x:Name="DocMethod" FontFamily="Consolas" FontSize="15" Foreground="White"/>
+                                            </Border>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock x:Name="DocPath" FontFamily="Consolas" FontSize="16" VerticalAlignment="Center"/>
+                                                <Button Content="&#xE8C8;" Style="{StaticResource IconButton}" Click="CopyEndpointPath" MinHeight="29" Margin="4,0,0,0"
+                                                        ToolTip="复制接口路径" AutomationProperties.Name="复制接口路径"/>
+                                            </StackPanel>
+                                        </WrapPanel>
+                                        <TextBlock x:Name="DocSummary" Style="{StaticResource EmptyAware}" FontSize="14" Margin="0,6,12,0"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <TextBlock x:Name="DocEmpty" Grid.Row="1" Text="未找到匹配的接口" Style="{StaticResource SecondaryText}"
+                                           Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <ScrollViewer x:Name="DocDetail" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                    <StackPanel Margin="0,0,4,0">
+                                        <Border x:Name="DocHeaderCard" Style="{StaticResource DocSection}">
+                                            <StackPanel>
+                                                <TextBlock Text="请求头" Style="{StaticResource SectionTitle}" Margin="0,0,0,10"/>
+                                                <ItemsControl x:Name="DocHeaders" ItemTemplate="{StaticResource DocHeaderRow}"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="1.1*"/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                            <Border Style="{StaticResource DocSection}">
+                                                <StackPanel>
+                                                    <DockPanel Margin="0,0,0,9">
+                                                        <Button x:Name="DocCopyBody" DockPanel.Dock="Right" Content="复制" Click="CopyEndpointBody" Style="{StaticResource LinkButton}" MinHeight="26"/>
+                                                        <TextBlock x:Name="DocRequestTitle" Text="请求体" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
+                                                    </DockPanel>
+                                                    <TextBlock x:Name="DocRequestHint" Style="{StaticResource EmptyAware}" Margin="0,0,0,7"/>
+                                                    <ComboBox x:Name="DocRequestExamples" DisplayMemberPath="Label" SelectionChanged="DocumentRequestExampleChanged"
+                                                              Visibility="Collapsed" Margin="0,0,0,7" AutomationProperties.Name="请求体示例"/>
+                                                    <TextBox x:Name="DocRequestPreview" Style="{StaticResource DocCode}" MaxHeight="240" AutomationProperties.Name="请求体预览"/>
+                                                    <ItemsControl x:Name="DocUrlParameters" ItemTemplate="{StaticResource DocParameterRow}"/>
+                                                </StackPanel>
+                                            </Border>
+                                            <Border Grid.Column="2" Style="{StaticResource DocSection}">
+                                                <StackPanel>
+                                                    <TextBlock x:Name="DocResponseTitle" Text="响应" Style="{StaticResource SectionTitle}" Margin="0,0,0,9"/>
+                                                    <StackPanel x:Name="DocSse" Visibility="Collapsed">
+                                                        <Border Style="{StaticResource DocPanel}" Padding="10,0" Background="#0A1927">
+                                                            <ItemsControl x:Name="DocSseEvents" ItemTemplate="{StaticResource DocSseEventRow}" Grid.IsSharedSizeScope="True"/>
+                                                        </Border>
+                                                        <TextBlock Text="断线后可按任务编号查询" Style="{StaticResource SecondaryText}" Margin="1,9,0,0"/>
+                                                        <Button Content="查看 ADB 任务结果接口" Style="{StaticResource LinkButton}" HorizontalAlignment="Left"
+                                                                Click="OpenDocumentTaskResult" MinHeight="25" Padding="0,3"/>
+                                                    </StackPanel>
+                                                    <StackPanel x:Name="DocResponseOverview">
+                                                        <TextBlock x:Name="DocResponseBrief" Style="{StaticResource EmptyAware}" Margin="0,0,0,6"/>
+                                                        <TextBox x:Name="DocResponsePreview" Style="{StaticResource DocCode}" MaxHeight="147" AutomationProperties.Name="响应预览"/>
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </Border>
+                                        </Grid>
+                                        <Border x:Name="DocConflict" Style="{StaticResource DocSection}" Background="#2B2414"
+                                                BorderBrush="{StaticResource AmberBrush}" Padding="12,9" Visibility="Collapsed">
+                                            <WrapPanel>
+                                                <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" Foreground="{StaticResource AmberBrush}" Margin="0,0,8,0"/>
+                                                <TextBlock Text="409 · IDEMPOTENCY_CONFLICT" FontWeight="SemiBold" Margin="0,0,14,0"/>
+                                                <TextBlock Text="此键已用于不同的请求参数。" TextWrapping="Wrap"/>
+                                            </WrapPanel>
+                                        </Border>
+                                        <Expander x:Name="DocRequestDetails" Header="请求参数与数据结构" Style="{StaticResource DocExpander}">
+                                            <StackPanel>
+                                                <ItemsControl x:Name="DocParameterDetails" ItemTemplate="{StaticResource DocParameterRow}"/>
+                                                <ItemsControl x:Name="DocRequestFields" ItemTemplate="{StaticResource DocFields}" Margin="0,6,0,0"/>
+                                            </StackPanel>
+                                        </Expander>
+                                        <Expander x:Name="DocResponseDetails" Header="响应状态、响应头与示例" Style="{StaticResource DocExpander}">
+                                            <StackPanel>
+                                                <ComboBox x:Name="DocResponses" DisplayMemberPath="Status" Width="110" HorizontalAlignment="Left"
+                                                          SelectionChanged="DocumentResponseChanged" AutomationProperties.Name="响应状态码"/>
+                                                <TextBlock x:Name="DocResponseDescription" Style="{StaticResource EmptyAware}" Margin="0,8,0,8"/>
+                                                <ItemsControl x:Name="DocResponseHeaders" ItemTemplate="{StaticResource DocParameterRow}"/>
+                                                <ItemsControl x:Name="DocResponseFormats" Margin="0,8,0,0">
+                                                    <ItemsControl.ItemTemplate><DataTemplate>
+                                                        <StackPanel>
+                                                            <ContentControl Content="{Binding}" ContentTemplate="{StaticResource DocFields}"/>
+                                                            <ItemsControl ItemsSource="{Binding Examples}" ItemTemplate="{StaticResource DocExample}"/>
+                                                        </StackPanel>
+                                                    </DataTemplate></ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
+                                        </Expander>
+                                        <Expander Header="调用地址与 PowerShell 示例" Style="{StaticResource DocExpander}">
+                                            <StackPanel>
+                                                <TextBlock Text="调用地址" Style="{StaticResource Caption}"/>
+                                                <ComboBox x:Name="DocEndpointOrigin" DisplayMemberPath="Url" SelectionChanged="DocumentOriginChanged"
+                                                          AutomationProperties.Name="调用地址" Margin="0,0,0,5"/>
+                                                <TextBlock x:Name="DocOriginHint" Style="{StaticResource EmptyAware}" Margin="0,0,0,6"/>
+                                                <DockPanel Margin="0,0,0,4">
+                                                    <Button x:Name="DocCopyCommand" DockPanel.Dock="Right" Content="复制命令" Click="CopyEndpointExample"
+                                                            Style="{StaticResource LinkButton}" MinHeight="25"/>
+                                                    <TextBlock Text="PowerShell / curl.exe" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0"/>
+                                                </DockPanel>
+                                                <TextBlock x:Name="DocCommandHint" Style="{StaticResource EmptyAware}" Margin="0,0,0,7"/>
+                                                <TextBox x:Name="EndpointExample" Style="{StaticResource DocCode}" AutomationProperties.Name="接口请求示例"/>
+                                            </StackPanel>
+                                        </Expander>
+                                        <Expander x:Name="DocCallbacks" Header="安装任务完成回调" Style="{StaticResource DocExpander}" Visibility="Collapsed">
+                                            <StackPanel>
+                                                <TextBlock x:Name="DocCallbackDescription" Style="{StaticResource SecondaryText}" Margin="0,0,0,8"/>
+                                                <ItemsControl x:Name="DocCallbackHeaders" ItemTemplate="{StaticResource DocParameterRow}"/>
+                                                <ItemsControl x:Name="DocCallbackFields" Margin="0,8,0,0">
+                                                    <ItemsControl.ItemTemplate><DataTemplate><StackPanel>
+                                                        <ContentControl Content="{Binding}" ContentTemplate="{StaticResource DocFields}"/>
+                                                        <ItemsControl ItemsSource="{Binding Examples}" ItemTemplate="{StaticResource DocExample}"/>
+                                                    </StackPanel></DataTemplate></ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                                <ItemsControl x:Name="DocCallbackResponse" ItemTemplate="{StaticResource DocParameterRow}"/>
+                                            </StackPanel>
+                                        </Expander>
+                                        <Expander Header="外网访问验证" Style="{StaticResource DocExpander}">
+                                            <StackPanel>
+                                                <TextBlock Text="验证固定查询公网设备列表。临时密钥仅用于这次请求。" Style="{StaticResource SecondaryText}" Margin="0,0,0,10"/>
+                                                <TextBlock Text="设备查询地址" Style="{StaticResource Caption}"/>
+                                                <TextBox x:Name="TestAddress" IsReadOnly="True" AutomationProperties.Name="设备查询地址" Margin="0,0,0,9"/>
+                                                <TextBlock Text="临时 API 密钥" Style="{StaticResource Caption}"/>
+                                                <DockPanel Margin="0,0,0,9">
+                                                    <Button x:Name="TestButton" DockPanel.Dock="Right" Content="验证访问" Style="{StaticResource Primary}" Click="TestPublicAccess" Margin="9,0,0,0"/>
+                                                    <PasswordBox x:Name="TemporaryKey" AutomationProperties.Name="临时 API 密钥" Background="{StaticResource InputBrush}"
+                                                                 Foreground="{StaticResource TextBrush}" CaretBrush="{StaticResource TextBrush}"
+                                                                 BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" Padding="8,6" MinHeight="34"/>
+                                                </DockPanel>
+                                                <TextBlock x:Name="TestFeedback" Style="{StaticResource EmptyAware}" Margin="0,0,0,7"/>
+                                                <TextBox x:Name="TestResponse" Style="{StaticResource ApiOutput}" MinHeight="110" MaxHeight="230"
+                                                         Visibility="Collapsed" AutomationProperties.Name="验证响应"/>
+                                            </StackPanel>
+                                        </Expander>
+                                    </StackPanel>
+                                </ScrollViewer>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </TabItem>
+                <TabItem x:Name="ApiLogsTab" Header="请求日志">
+                    <Grid>
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                        <Border Style="{StaticResource Panel}" Padding="13" Margin="0,0,0,13">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Bottom" Margin="11,0,0,0">
+                                    <Button Content="查询" Style="{StaticResource Primary}" Click="SearchLogs"/>
+                                    <Button Content="重置" Style="{StaticResource LinkButton}" Click="ResetLogs" Margin="7,0,0,0"/>
+                                </StackPanel>
+                                <UniformGrid Columns="5">
+                                    <StackPanel Margin="0,0,9,0"><TextBlock Text="时间范围" Style="{StaticResource Caption}"/><ComboBox x:Name="LogAge" DisplayMemberPath="Label" AutomationProperties.Name="日志时间范围"/></StackPanel>
+                                    <StackPanel Margin="0,0,9,0"><TextBlock Text="API Key" Style="{StaticResource Caption}"/><ComboBox x:Name="LogKey" DisplayMemberPath="Label" AutomationProperties.Name="日志API Key"/></StackPanel>
+                                    <StackPanel Margin="0,0,9,0"><TextBlock Text="来源 IP" Style="{StaticResource Caption}"/><TextBox x:Name="LogIp" AutomationProperties.Name="日志来源 IP"/></StackPanel>
+                                    <StackPanel Margin="0,0,9,0"><TextBlock Text="方法" Style="{StaticResource Caption}"/><ComboBox x:Name="LogMethod" DisplayMemberPath="Label" AutomationProperties.Name="日志方法"/></StackPanel>
+                                    <StackPanel><TextBlock Text="HTTP 状态" Style="{StaticResource Caption}"/><TextBox x:Name="LogStatus" AutomationProperties.Name="日志HTTP 状态"/></StackPanel>
+                                </UniformGrid>
+                            </DockPanel>
+                        </Border>
+                        <Grid Grid.Row="1">
+                            <DataGrid x:Name="LogGrid" RowHeight="40" ColumnHeaderHeight="38" AutomationProperties.Name="API 请求日志">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="访问时间" Binding="{Binding Time}" Width="1.15*" MinWidth="120"/>
+                                    <DataGridTextColumn Header="API Key" Binding="{Binding KeyLabel}" Width="1.15*" MinWidth="110"/>
+                                    <DataGridTextColumn Header="来源 IP" Binding="{Binding Log.ClientIp}" Width="0.9*" MinWidth="102"/>
+                                    <DataGridTextColumn Header="请求" Binding="{Binding Request}" Width="1.9*" MinWidth="145"/>
+                                    <DataGridTemplateColumn Header="HTTP 状态" Width="0.65*" MinWidth="88">
+                                        <DataGridTemplateColumn.CellTemplate><DataTemplate>
+                                            <TextBlock Text="{Binding Log.HttpStatus}" Style="{StaticResource ApiHttpStatus}"/>
+                                        </DataTemplate></DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTextColumn Header="耗时" Binding="{Binding Duration}" Width="0.55*" MinWidth="66"/>
+                                    <DataGridTemplateColumn Header="操作" Width="0.5*" MinWidth="65">
+                                        <DataGridTemplateColumn.CellTemplate><DataTemplate>
+                                            <Button Content="详情" Style="{StaticResource ApiAction}" Click="LogDetailsClicked"/>
+                                        </DataTemplate></DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                            <TextBlock x:Name="LogEmpty" Text="没有符合条件的请求日志" Style="{StaticResource MutedText}" IsHitTestVisible="False"
+                                       HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,67,0,0"/>
+                        </Grid>
+                        <DockPanel Grid.Row="2" Margin="0,12,0,0">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <Button x:Name="PreviousLogPage" Content="上一页" Click="PreviousLogs" Margin="0,0,7,0" IsEnabled="False"/>
+                                <Button x:Name="NextLogPage" Content="下一页" Click="NextLogs" IsEnabled="False"/>
+                            </StackPanel>
+                            <ComboBox x:Name="LogPageSize" DockPanel.Dock="Left" DisplayMemberPath="Label" Width="128" Margin="0,0,9,0"
+                                      SelectionChanged="LogPageSizeChanged" AutomationProperties.Name="日志每页条数"/>
+                            <TextBlock x:Name="LogPageLabel" VerticalAlignment="Center" Style="{StaticResource SecondaryText}"/>
+                        </DockPanel>
+                    </Grid>
+                </TabItem>
+            </TabControl>
+            <TextBlock Grid.Row="2" x:Name="PageFeedback" Style="{StaticResource EmptyAware}" Margin="0,9,0,0"/>
+        </Grid>
+
+        <Grid x:Name="DialogOverlay" Background="#AE030911" Visibility="Collapsed"
+              KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.ControlTabNavigation="Cycle">
+            <Border x:Name="DialogCard" Style="{StaticResource Modal}" Width="720" Margin="24"
+                    MaxWidth="{Binding ActualWidth, ElementName=ApiContent}" MaxHeight="{Binding ActualHeight, ElementName=ApiContent}">
+                <Grid>
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <DockPanel Margin="0,0,0,13">
+                        <Button DockPanel.Dock="Right" Content="×" AutomationProperties.Name="关闭弹窗" Style="{StaticResource LinkButton}" FontSize="24" Click="CancelDialog"/>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock x:Name="DialogTitle" Style="{StaticResource PageTitle}"/>
+                            <TextBlock x:Name="DialogKeySuffix" Style="{StaticResource MutedText}" FontFamily="Consolas"
+                                       Margin="16,0,0,0" VerticalAlignment="Center" Visibility="{Binding Visibility, ElementName=EditPanel}"/>
+                        </StackPanel>
+                    </DockPanel>
+                    <ScrollViewer x:Name="DialogScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <Grid>
+                            <StackPanel x:Name="GenerateCertificatePanel" Visibility="Collapsed">
+                                <TextBlock Text="为本机 API 创建 HTTPS 服务端证书，并保存到当前用户的 Windows 个人证书库。"
+                                           Style="{StaticResource SecondaryText}" Margin="0,0,0,13"/>
+                                <TextBlock Text="局域网或 VPN 访问主机（可选）" Style="{StaticResource Caption}"/>
+                                <TextBox x:Name="GenerateCertificateHostInput" AutomationProperties.Name="局域网或 VPN 主机名或 IP" MaxLength="253"/>
+                                <TextBlock Text="填写调用方实际使用的主机名或 IP 地址。本机地址会自动加入证书。"
+                                           Style="{StaticResource SecondaryText}" Margin="0,7,0,0"/>
+                            </StackPanel>
+                            <StackPanel x:Name="ImportCertificatePanel" Visibility="Collapsed">
+                                <TextBlock Text="证书文件" Style="{StaticResource Caption}"/>
+                                <TextBlock x:Name="ImportCertificateFile" Style="{StaticResource SecondaryText}" Margin="0,0,0,11"/>
+                                <TextBlock Text="PFX 密码" Style="{StaticResource Caption}"/>
+                                <PasswordBox x:Name="ImportCertificatePassword" AutomationProperties.Name="PFX 证书密码"/>
+                                <TextBlock Text="导入后，证书和私钥由当前用户的 Windows 证书库保管。"
+                                           Style="{StaticResource SecondaryText}" Margin="0,7,0,0"/>
+                            </StackPanel>
+                            <StackPanel x:Name="SdkLicensePanel" Visibility="Collapsed">
+                                <TextBlock Text="安装 Android Build Tools 前，需要接受 Google Android SDK 许可。"
+                                           Style="{StaticResource SecondaryText}" Margin="0,0,0,8"/>
+                                <Button Style="{StaticResource ApiAction}" Content="阅读 Google Android SDK 许可协议"
+                                        Click="OpenSdkLicense" HorizontalAlignment="Left"/>
+                            </StackPanel>
+                            <StackPanel x:Name="CreatePanel" Visibility="Collapsed">
+                                <TextBlock Text="调用方名称" Style="{StaticResource Caption}"/>
+                                <TextBox x:Name="CreateName" AutomationProperties.Name="调用方名称" MaxLength="100" Margin="0,0,0,13"/>
+                                <TextBlock Text="有效期" Style="{StaticResource Caption}"/>
+                                <DockPanel MinHeight="38">
+                                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Margin="0,0,9,0" VerticalAlignment="Center">
+                                        <RadioButton x:Name="CreateNeverExpires" GroupName="CreateExpiryMode" Style="{StaticResource Segment}" Content="长期有效" IsChecked="True"/>
+                                        <RadioButton x:Name="CreateSpecificExpiry" GroupName="CreateExpiryMode" Style="{StaticResource Segment}" Content="指定日期" Margin="4,0,0,0"/>
+                                    </StackPanel>
+                                    <DatePicker x:Name="CreateExpiry" AutomationProperties.Name="密钥有效日期" Style="{StaticResource ApiDatePicker}"
+                                                Width="174" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                                Visibility="{Binding IsChecked, ElementName=CreateSpecificExpiry, Converter={StaticResource BoolVisibility}}"/>
+                                </DockPanel>
+                                <TextBlock Text="指定日期当天有效，按本机时间于次日零时到期。新密钥创建后处于停用状态。" Style="{StaticResource SecondaryText}" Margin="0,7,0,0"/>
+                            </StackPanel>
+                            <StackPanel x:Name="CreatedPanel" Visibility="Collapsed">
+                                <TextBlock x:Name="CreatedDescription" Style="{StaticResource MutedText}" Margin="0,0,0,13"/>
+                                <TextBlock Text="API 密钥" Style="{StaticResource Caption}"/>
+                                <DockPanel Margin="0,0,0,12">
+                                    <Button DockPanel.Dock="Right" Content="复制密钥" Click="CopyCreatedKey" Margin="8,0,0,0"/>
+                                    <TextBox x:Name="CreatedKey" IsReadOnly="True" FontFamily="Consolas" AutomationProperties.Name="完整 API 密钥"/>
+                                </DockPanel>
+                                <TextBlock Text="回调签名密钥" Style="{StaticResource Caption}"/>
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Content="复制签名密钥" Click="CopyCreatedSigningKey" Margin="8,0,0,0"/>
+                                    <TextBox x:Name="CreatedSigningKey" IsReadOnly="True" FontFamily="Consolas" AutomationProperties.Name="完整回调签名密钥"/>
+                                </DockPanel>
+                                <TextBlock Text="完整密钥仅显示一次。" Foreground="{StaticResource AmberBrush}" Margin="0,11,0,0"/>
+                            </StackPanel>
+                            <StackPanel x:Name="EditPanel" Visibility="Collapsed" Margin="0,0,4,0">
+                                <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" Padding="0,2,0,17" Margin="0,0,0,10">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/><ColumnDefinition Width="18"/>
+                                            <ColumnDefinition Width="1.52*"/><ColumnDefinition Width="18"/><ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <TextBlock Text="调用方名称" Style="{StaticResource Caption}"/>
+                                            <TextBox x:Name="EditName" MaxLength="100" MinHeight="36" AutomationProperties.Name="调用方名称"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="有效期" Style="{StaticResource Caption}"/>
+                                            <DockPanel MinHeight="36">
+                                                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Margin="0,0,8,0" VerticalAlignment="Center">
+                                                    <RadioButton x:Name="EditNeverExpires" GroupName="EditExpiryMode" Style="{StaticResource Segment}"
+                                                                 Content="长期有效" Checked="EditPermissionChanged"/>
+                                                    <RadioButton x:Name="EditSpecificExpiry" GroupName="EditExpiryMode" Style="{StaticResource Segment}"
+                                                                 Content="指定日期" Margin="4,0,0,0" Checked="EditPermissionChanged"/>
+                                                </StackPanel>
+                                                <DatePicker x:Name="EditExpiry" AutomationProperties.Name="密钥有效日期" Style="{StaticResource ApiDatePicker}"
+                                                            MaxWidth="176" HorizontalAlignment="Left" VerticalAlignment="Center" SelectedDateChanged="EditPermissionChanged"
+                                                            Visibility="{Binding IsChecked, ElementName=EditSpecificExpiry, Converter={StaticResource BoolVisibility}}"/>
+                                            </DockPanel>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="4" Margin="0,0,12,0">
+                                            <TextBlock Text="API 调用协议" Style="{StaticResource Caption}"/>
+                                            <StackPanel Orientation="Horizontal" MinHeight="36" VerticalAlignment="Center">
+                                                <CheckBox x:Name="HttpsOnlyInput" Style="{StaticResource ApiSwitch}" VerticalAlignment="Center"
+                                                          AutomationProperties.Name="仅允许 HTTPS" Click="EditPermissionChanged"/>
+                                                <TextBlock Text="仅允许 HTTPS" VerticalAlignment="Center" Margin="9,0,0,0"/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                                <Grid Margin="0,0,0,16">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="1.5*"/><ColumnDefinition Width="18"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                    <TabControl x:Name="EditPermissionTabs" Style="{StaticResource ApiTabs}" VerticalAlignment="Top">
+                                        <TabItem Header="API 调用权限">
+                                            <Border Style="{StaticResource PermissionSection}" Padding="0">
+                                                <ScrollViewer MaxHeight="304" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                                              PreviewMouseWheel="PermissionListWheel">
+                                                    <ItemsControl x:Name="PermissionList">
+                                                        <ItemsControl.ItemTemplate><DataTemplate>
+                                                            <Expander Header="{Binding Category}" Style="{StaticResource PermissionGroup}">
+                                                                <ItemsControl ItemsSource="{Binding Permissions}">
+                                                                    <ItemsControl.ItemTemplate><DataTemplate>
+                                                                        <CheckBox Style="{StaticResource PermissionCheck}" IsChecked="{Binding Selected, Mode=TwoWay}"
+                                                                                  Click="EditPermissionChanged" Margin="0,4" AutomationProperties.Name="{Binding Label}">
+                                                                            <TextBlock Text="{Binding Label}" TextWrapping="Wrap"/>
+                                                                        </CheckBox>
+                                                                    </DataTemplate></ItemsControl.ItemTemplate>
+                                                                </ItemsControl>
+                                                            </Expander>
+                                                        </DataTemplate></ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                </ScrollViewer>
+                                            </Border>
+                                        </TabItem>
+                                        <TabItem Header="ADB 命令授权">
+                                            <Border Style="{StaticResource PermissionSection}">
+                                                <StackPanel>
+                                                    <TextBlock Text="命令需全局启用" Style="{StaticResource SecondaryText}" Margin="0,0,0,8"/>
+                                                    <Border Background="{StaticResource InputBrush}" CornerRadius="5" Padding="6,6">
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="70"/><ColumnDefinition Width="70"/></Grid.ColumnDefinitions>
+                                                            <TextBlock Text="一级命令" Style="{StaticResource Caption}" Margin="0"/>
+                                                            <TextBlock Grid.Column="1" Text="即时调用" Style="{StaticResource Caption}" HorizontalAlignment="Center" Margin="0"/>
+                                                            <TextBlock Grid.Column="2" Text="延时调用" Style="{StaticResource Caption}" HorizontalAlignment="Center" Margin="0"/>
+                                                        </Grid>
+                                                    </Border>
+                                                    <ScrollViewer MaxHeight="236" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                                                  PreviewMouseWheel="PermissionListWheel">
+                                                        <ItemsControl x:Name="KeyAdbCommandChoices">
+                                                            <ItemsControl.ItemTemplate><DataTemplate>
+                                                                <Border BorderThickness="0,0,0,1" BorderBrush="{StaticResource BorderBrush}" Padding="6,6">
+                                                                    <Grid ToolTip="{Binding Description}">
+                                                                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="70"/><ColumnDefinition Width="70"/></Grid.ColumnDefinitions>
+                                                                        <StackPanel VerticalAlignment="Center">
+                                                                            <TextBlock Text="{Binding Name}" FontFamily="Consolas" TextWrapping="Wrap"/>
+                                                                            <TextBlock Text="未全局启用" Foreground="{StaticResource AmberBrush}" FontSize="11">
+                                                                                <TextBlock.Style>
+                                                                                    <Style TargetType="TextBlock" BasedOn="{StaticResource SecondaryText}">
+                                                                                        <Style.Triggers><DataTrigger Binding="{Binding Enabled}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                                                                                    </Style>
+                                                                                </TextBlock.Style>
+                                                                            </TextBlock>
+                                                                        </StackPanel>
+                                                                        <CheckBox Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center" Style="{StaticResource PermissionCheck}"
+                                                                                  AutomationProperties.Name="{Binding Name, StringFormat='即时调用 {0}'}"
+                                                                                  IsEnabled="{Binding SupportsInstant}" IsChecked="{Binding Instant, Mode=TwoWay}" Click="EditPermissionChanged"/>
+                                                                        <CheckBox Grid.Column="2" HorizontalAlignment="Center" VerticalAlignment="Center" Style="{StaticResource PermissionCheck}"
+                                                                                  AutomationProperties.Name="{Binding Name, StringFormat='延时调用 {0}'}"
+                                                                                  IsEnabled="{Binding SupportsDeferred}" IsChecked="{Binding Deferred, Mode=TwoWay}" Click="EditPermissionChanged"/>
+                                                                    </Grid>
+                                                                </Border>
+                                                            </DataTemplate></ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                    </ScrollViewer>
+                                                </StackPanel>
+                                            </Border>
+                                        </TabItem>
+                                    </TabControl>
+                                    <StackPanel Grid.Column="2" Margin="0,47,0,0">
+                                        <Border Style="{StaticResource PermissionSection}" Margin="0,0,0,10">
+                                            <StackPanel>
+                                                <TextBlock Text="设备范围" Style="{StaticResource SectionTitle}" Margin="0,0,0,9"/>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="10"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                                    <StackPanel>
+                                                        <TextBlock Text="设备分组" Style="{StaticResource Caption}"/>
+                                                        <Grid>
+                                                            <ToggleButton x:Name="GroupDropDown" Content="全部分组" Style="{StaticResource ScopeDropDown}"
+                                                                          AutomationProperties.Name="设备分组" PreviewKeyDown="ScopeToggleKeyPressed"/>
+                                                            <Popup x:Name="GroupPopup" Placement="Bottom" PlacementTarget="{Binding ElementName=GroupDropDown}"
+                                                                   Width="{Binding ActualWidth, ElementName=GroupDropDown}" VerticalOffset="4"
+                                                                   IsOpen="{Binding IsChecked, ElementName=GroupDropDown, Mode=TwoWay}"
+                                                                   StaysOpen="False" AllowsTransparency="True" Opened="ScopePopupOpened">
+                                                                <Border Style="{StaticResource ScopePopupCard}">
+                                                                    <ListBox x:Name="GroupChoices" SelectionMode="Multiple" MaxHeight="220"
+                                                                             ItemContainerStyle="{StaticResource ScopeChoiceRow}" DisplayMemberPath="Label"
+                                                                             TextSearch.TextPath="Label" SelectionChanged="EditPermissionChanged"
+                                                                             PreviewKeyDown="ScopeChoicesKeyPressed" AutomationProperties.Name="允许的设备分组"/>
+                                                                </Border>
+                                                            </Popup>
+                                                        </Grid>
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2">
+                                                        <TextBlock Text="指定设备" Style="{StaticResource Caption}"/>
+                                                        <Grid>
+                                                            <ToggleButton x:Name="DeviceDropDown" Content="全部设备" Style="{StaticResource ScopeDropDown}"
+                                                                          AutomationProperties.Name="指定设备" PreviewKeyDown="ScopeToggleKeyPressed"/>
+                                                            <Popup x:Name="DevicePopup" Placement="Bottom" PlacementTarget="{Binding ElementName=DeviceDropDown}"
+                                                                   Width="{Binding ActualWidth, ElementName=DeviceDropDown}" VerticalOffset="4"
+                                                                   IsOpen="{Binding IsChecked, ElementName=DeviceDropDown, Mode=TwoWay}"
+                                                                   StaysOpen="False" AllowsTransparency="True" Opened="ScopePopupOpened">
+                                                                <Border Style="{StaticResource ScopePopupCard}">
+                                                                    <Grid>
+                                                                        <ListBox x:Name="DeviceChoices" SelectionMode="Multiple" MaxHeight="250"
+                                                                                 ItemContainerStyle="{StaticResource ScopeChoiceRow}" TextSearch.TextPath="Label"
+                                                                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                                                                 SelectionChanged="EditPermissionChanged" PreviewKeyDown="ScopeChoicesKeyPressed"
+                                                                                 AutomationProperties.Name="允许的设备">
+                                                                            <ListBox.ItemTemplate><DataTemplate>
+                                                                                <DockPanel>
+                                                                                    <TextBlock DockPanel.Dock="Right" Text="{Binding ScopeHint}" Foreground="{StaticResource AmberBrush}"
+                                                                                               FontSize="12" Margin="8,0,0,0"/>
+                                                                                    <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis"/>
+                                                                                </DockPanel>
+                                                                            </DataTemplate></ListBox.ItemTemplate>
+                                                                        </ListBox>
+                                                                        <TextBlock Text="暂无登记设备" Margin="8,6" IsHitTestVisible="False">
+                                                                            <TextBlock.Style>
+                                                                                <Style TargetType="TextBlock" BasedOn="{StaticResource SecondaryText}">
+                                                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                                                    <Style.Triggers>
+                                                                                        <DataTrigger Binding="{Binding HasItems, ElementName=DeviceChoices}" Value="False">
+                                                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                                                        </DataTrigger>
+                                                                                    </Style.Triggers>
+                                                                                </Style>
+                                                                            </TextBlock.Style>
+                                                                        </TextBlock>
+                                                                    </Grid>
+                                                                </Border>
+                                                            </Popup>
+                                                        </Grid>
+                                                    </StackPanel>
+                                                </Grid>
+                                                <TextBlock Text="留空不限，两项都选时取交集。" Style="{StaticResource SecondaryText}" Margin="0,7,0,0"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <Border Style="{StaticResource PermissionSection}">
+                                            <StackPanel>
+                                                <TextBlock Text="APK 操作范围" Style="{StaticResource SectionTitle}" Margin="0,0,0,9"/>
+                                                <CheckBox x:Name="SplitApkUploadInput" Content="允许上传拆分 APK 组件" Style="{StaticResource PermissionCheck}"
+                                                          Click="EditPermissionChanged" Margin="0,0,0,11" ToolTipService.ShowOnDisabled="True"
+                                                          ToolTip="须授权「上传 APK」接口。"/>
+                                                <TextBlock Text="可提交的安装方式" Style="{StaticResource Caption}"/>
+                                                <Grid>
+                                                    <ToggleButton x:Name="ApkInstallDropDown" Content="未选择" Style="{StaticResource ScopeDropDown}"
+                                                                  AutomationProperties.Name="可提交的 APK 安装方式" PreviewKeyDown="ScopeToggleKeyPressed"
+                                                                  ToolTipService.ShowOnDisabled="True"/>
+                                                    <Popup x:Name="ApkInstallPopup" Placement="Bottom" PlacementTarget="{Binding ElementName=ApkInstallDropDown}"
+                                                           Width="{Binding ActualWidth, ElementName=ApkInstallDropDown}" VerticalOffset="4"
+                                                           IsOpen="{Binding IsChecked, ElementName=ApkInstallDropDown, Mode=TwoWay}"
+                                                           StaysOpen="False" AllowsTransparency="True" Opened="ScopePopupOpened">
+                                                        <Border Style="{StaticResource ScopePopupCard}">
+                                                            <ListBox x:Name="KeyApkInstallChoices" SelectionMode="Multiple" MaxHeight="210"
+                                                                     SelectionChanged="EditPermissionChanged" PreviewKeyDown="ScopeChoicesKeyPressed"
+                                                                     AutomationProperties.Name="可提交的 APK 安装方式">
+                                                                <ListBox.ItemContainerStyle>
+                                                                    <Style TargetType="ListBoxItem" BasedOn="{StaticResource ScopeChoiceRow}">
+                                                                        <Setter Property="ToolTip" Value="{Binding Description}"/>
+                                                                    </Style>
+                                                                </ListBox.ItemContainerStyle>
+                                                                <ListBox.ItemTemplate><DataTemplate>
+                                                                    <StackPanel>
+                                                                        <TextBlock Text="{Binding InstallLabel}"/>
+                                                                        <TextBlock Text="{Binding Name}" FontFamily="Consolas" Style="{StaticResource SecondaryText}"/>
+                                                                    </StackPanel>
+                                                                </DataTemplate></ListBox.ItemTemplate>
+                                                            </ListBox>
+                                                        </Border>
+                                                    </Popup>
+                                                </Grid>
+                                            </StackPanel>
+                                        </Border>
+                                    </StackPanel>
+                                </Grid>
+                                <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" Padding="0,14,0,6">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="18"/><ColumnDefinition Width="1.05*"/></Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <TextBlock Text="回调地址（可选）" Style="{StaticResource Caption}"/>
+                                            <Grid>
+                                                <TextBox x:Name="CallbackInput" AutomationProperties.Name="回调地址" MinHeight="36" Padding="9,5,40,5"/>
+                                                <Button x:Name="CallbackHelpButton" HorizontalAlignment="Right" Width="34" MinHeight="0" Margin="0,2,2,2"
+                                                        Padding="0" Style="{StaticResource LinkButton}" AutomationProperties.Name="回调地址的用途"
+                                                        AutomationProperties.HelpText="异步任务结束后，桌面端会向此地址发送签名通知。"
+                                                        Tag="{Binding ActualWidth, ElementName=CallbackHelpSpace}"
+                                                        ToolTipService.InitialShowDelay="250" ToolTipService.ShowDuration="20000"
+                                                        ToolTipService.ShowsToolTipOnKeyboardFocus="False"
+                                                        GotKeyboardFocus="CallbackHelpStateChanged" LostKeyboardFocus="CallbackHelpStateChanged"
+                                                        Click="CallbackHelpStateChanged">
+                                                    <TextBlock Text="&#xE946;" Style="{StaticResource Icon}" Foreground="{StaticResource LinkBrush}" FontSize="16"/>
+                                                    <Button.ToolTip>
+                                                        <ToolTip MaxWidth="{Binding PlacementTarget.Tag, RelativeSource={RelativeSource Self}, FallbackValue=384}"
+                                                                 Placement="Right" HorizontalOffset="8" VerticalOffset="-38"
+                                                                 Background="{StaticResource HoverBrush}" BorderBrush="{StaticResource LinkBrush}" Padding="13,10">
+                                                            <StackPanel>
+                                                                <TextBlock Text="回调地址的用途" Style="{StaticResource Caption}"/>
+                                                                <TextBlock Text="异步任务整批结束后，桌面端向此地址发送带签名的 POST 通知，包含任务编号、状态和设备结果统计。" TextWrapping="Wrap"/>
+                                                                <TextBlock Text="适用于 APK 安装、应用卸载、延时 ADB、设备连接、设备导航和 ADB 诊断。"
+                                                                           TextWrapping="Wrap" Margin="0,6,0,0"/>
+                                                            </StackPanel>
+                                                        </ToolTip>
+                                                    </Button.ToolTip>
+                                                </Button>
+                                            </Grid>
+                                            <TextBlock Text="公网 HTTPS · 443 端口 · 留空关闭" Style="{StaticResource SecondaryText}" Margin="0,6,0,0"/>
+                                        </StackPanel>
+                                        <Border x:Name="CallbackHelpSpace" Grid.Column="2"/>
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                            <StackPanel x:Name="DetailsPanel" Visibility="Collapsed">
+                                <TextBlock x:Name="DetailHeading" Style="{StaticResource SectionTitle}" Margin="0,0,0,6"/>
+                                <TextBlock x:Name="DetailMetadata" Style="{StaticResource SecondaryText}" Margin="0,0,0,11"/>
+                                <TabControl x:Name="DetailTabs" Style="{StaticResource ApiTabs}">
+                                    <TabItem Header="请求与响应">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                            <StackPanel Margin="0,0,7,0"><TextBlock Text="请求参数" Style="{StaticResource Caption}"/><TextBox x:Name="DetailRequest" Style="{StaticResource ApiOutput}" Height="215" AutomationProperties.Name="请求参数"/></StackPanel>
+                                            <StackPanel Grid.Column="1" Margin="7,0,0,0"><TextBlock Text="响应结果" Style="{StaticResource Caption}"/><TextBox x:Name="DetailResponse" Style="{StaticResource ApiOutput}" Height="215" AutomationProperties.Name="响应结果"/></StackPanel>
+                                        </Grid>
+                                    </TabItem>
+                                    <TabItem Header="异步回调">
+                                        <StackPanel>
+                                            <ComboBox x:Name="CallbackList" DisplayMemberPath="Label" SelectionChanged="CallbackChanged" AutomationProperties.Name="回调尝试"/>
+                                            <TextBox x:Name="CallbackDetails" Style="{StaticResource ApiOutput}" Height="190" Margin="0,8,0,0" AutomationProperties.Name="回调详情"/>
+                                        </StackPanel>
+                                    </TabItem>
+                                </TabControl>
+                            </StackPanel>
+                            <StackPanel x:Name="BatchPanel" Visibility="Collapsed">
+                                <TextBlock x:Name="BatchSummary" Style="{StaticResource SecondaryText}" Margin="0,0,0,9"/>
+                                <TextBox x:Name="BatchDetails" Style="{StaticResource ApiOutput}" MinHeight="210" MaxHeight="355" AutomationProperties.Name="关联安装批次"/>
+                            </StackPanel>
+                        </Grid>
+                    </ScrollViewer>
+                    <StackPanel Grid.Row="2">
+                        <StackPanel Visibility="{Binding Visibility, ElementName=EditPanel}">
+                            <Border x:Name="PermissionPreviewPanel" Style="{StaticResource PermissionSection}" Margin="0,8,0,0" Visibility="Collapsed">
+                                <StackPanel>
+                                    <TextBlock Text="权限预览" Style="{StaticResource Caption}" Margin="0,0,0,4"/>
+                                    <ScrollViewer MaxHeight="94" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                        <TextBlock x:Name="PermissionPreview" Style="{StaticResource SecondaryText}"/>
+                                    </ScrollViewer>
+                                </StackPanel>
+                            </Border>
+                            <TextBlock x:Name="LegacyPolicyNotice" Text="此密钥保存后将按预览的设备范围生效。"
+                                       Style="{StaticResource SecondaryText}" Foreground="{StaticResource AmberBrush}" Margin="0,6,0,0"/>
+                        </StackPanel>
+                        <TextBlock x:Name="DialogFeedback" Style="{StaticResource EmptyAware}" Margin="0,9,0,0"/>
+                    </StackPanel>
+                    <DockPanel Grid.Row="3" Margin="0,15,0,0" LastChildFill="True">
+                        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Visibility="{Binding Visibility, ElementName=EditPanel}">
+                            <Button Content="权限预览" Click="TogglePermissionPreview" Margin="0,0,9,0"/>
+                            <Button x:Name="KeyOperationsButton" Click="OpenKeyOperations" AutomationProperties.Name="密钥操作">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="密钥操作"/>
+                                    <TextBlock Text="&#xE70D;" Style="{StaticResource Icon}" FontSize="10" Margin="8,0,0,0"/>
+                                </StackPanel>
+                                <Button.ContextMenu>
+                                    <ContextMenu Style="{StaticResource ActionMenu}" Placement="Top">
+                                        <MenuItem Header="轮换密钥" Click="RotateKeyClicked"/>
+                                        <MenuItem Header="撤销密钥" Foreground="{StaticResource RedBrush}" Click="RevokeKeyClicked"/>
+                                    </ContextMenu>
+                                </Button.ContextMenu>
+                            </Button>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button x:Name="DialogCancel" Content="取消" Click="CancelDialog" Margin="0,0,9,0" MinWidth="84"/>
+                            <Button x:Name="DialogPrimary" Style="{StaticResource Primary}" Click="DialogPrimaryClicked" MinWidth="104"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

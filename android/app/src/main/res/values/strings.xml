@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">同屏元素服务</string>
+    <string name="service_name">同屏元素服务</string>
+    <string name="service_description">允许已获 ADB 授权的电脑查看当前窗口的无障碍元素，并执行用户指定的元素操作。</string>
+    <string name="service_enabled">无障碍服务已启用</string>
+    <string name="service_disabled">无障碍服务未启用</string>
+    <string name="open_accessibility_settings">打开无障碍设置</string>
+    <string name="service_instructions">在系统设置中启用同屏元素服务后，先返回本应用，再切换至目标应用。运行期间可在系统的活动应用中查看元素连接。关闭无障碍开关可停止连接。</string>
+    <string name="connection_notification_channel">元素连接</string>
+    <string name="connection_notification_text">正在等待已获 ADB 授权的桌面端连接</string>
+    <string name="connection_notification_permission">管理连接通知</string>
+</resources>

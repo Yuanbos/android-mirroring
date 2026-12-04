@@ -1,0 +1,14 @@
+{
+  "scrcpy": {
+    "version": "5.0.1",
+    "file": "scrcpy-server-v5.0.1.jar",
+    "url": "https://github.com/Genymobile/scrcpy/releases/download/v5.0.1/scrcpy-server-v5.0.1",
+    "sha256": "764EB6F79811D5211FE9DF341120882BA9994C7A61B897D7BF3FB662E53BC536"
+  },
+  "adb": {
+    "source": "https://developer.android.com/tools/releases/platform-tools"
+  },
+  "ffmpeg": {
+    "source": "https://ffmpeg.org/download.html"
+  }
+}

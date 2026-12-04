@@ -1,0 +1,195 @@
+<Window x:Class="AndroidMirroring.Desktop.WireGuardSetupWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="WireGuard 配置向导" Width="950" Height="640" MinWidth="720" MinHeight="510"
+        Background="{DynamicResource CanvasBrush}" Foreground="{DynamicResource TextBrush}"
+        FontFamily="Microsoft YaHei UI, Segoe UI" FontSize="14" ShowInTaskbar="False"
+        PreviewKeyDown="CloseOnEscape"
+        WindowStartupLocation="CenterOwner">
+    <Window.Resources>
+        <Style x:Key="StepCard" TargetType="Border" BasedOn="{StaticResource Panel}">
+            <Setter Property="Padding" Value="16"/>
+            <Setter Property="Background" Value="{StaticResource PanelBrush}"/>
+        </Style>
+        <Style x:Key="FieldLabel" TargetType="TextBlock" BasedOn="{StaticResource MutedText}">
+            <Setter Property="Margin" Value="0,10,0,5"/>
+        </Style>
+        <Style x:Key="StepTip" TargetType="Button" BasedOn="{StaticResource IconButton}">
+            <Setter Property="Content" Value="&#xE946;"/>
+            <Setter Property="Foreground" Value="{StaticResource LinkBrush}"/>
+            <Setter Property="Width" Value="28"/>
+            <Setter Property="Height" Value="26"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="MinHeight" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="6,0,0,0"/>
+            <Setter Property="ToolTipService.Placement" Value="Bottom"/>
+            <Setter Property="ToolTipService.InitialShowDelay" Value="250"/>
+            <Setter Property="ToolTipService.ShowDuration" Value="20000"/>
+            <Setter Property="ToolTipService.ShowsToolTipOnKeyboardFocus" Value="True"/>
+        </Style>
+        <Style x:Key="CodePreview" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+            <Setter Property="FontFamily" Value="Consolas, Microsoft YaHei UI"/>
+            <Setter Property="IsReadOnly" Value="True"/>
+            <Setter Property="AcceptsReturn" Value="True"/>
+            <Setter Property="VerticalScrollBarVisibility" Value="Auto"/>
+            <Setter Property="HorizontalScrollBarVisibility" Value="Auto"/>
+        </Style>
+    </Window.Resources>
+    <Grid Margin="24,20,24,18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <TextBlock Style="{StaticResource PageTitle}" Text="WireGuard 配置向导" Margin="0,0,0,15"/>
+        <ItemsControl x:Name="Steps" Grid.Row="1" Margin="0,0,0,16">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <StackPanel HorizontalAlignment="Stretch">
+                        <Border Background="{Binding Background}" CornerRadius="14" Width="28" Height="28" HorizontalAlignment="Center">
+                            <TextBlock Text="{Binding Number}" Foreground="{Binding Foreground}" FontWeight="SemiBold"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <TextBlock Text="{Binding Label}" Foreground="{Binding LabelBrush}" Margin="0,6,0,0"
+                                   HorizontalAlignment="Center"/>
+                    </StackPanel>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <ScrollViewer x:Name="StepScroll" Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <Grid>
+                <StackPanel x:Name="InstallStep">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                        <TextBlock Style="{StaticResource SectionTitle}" Text="1. 安装 Windows 客户端" VerticalAlignment="Center"/>
+                        <Button Style="{StaticResource StepTip}" AutomationProperties.Name="安装 Windows 客户端说明"
+                                ToolTip="在运行同屏控制台的 Windows 电脑上操作。首次安装会校验官方安装包的发布者签名，并请求 Windows 管理员授权。&#xA;&#xA;检测到官方客户端后即可进入下一步。"/>
+                    </StackPanel>
+                    <Border Style="{StaticResource StepCard}">
+                        <StackPanel>
+                            <TextBlock x:Name="ClientState" FontSize="16" FontWeight="SemiBold" Text="正在检测客户端"/>
+                            <Button Content="重新检测" HorizontalAlignment="Left" Click="DetectClient" Margin="0,8,0,0"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+                <StackPanel x:Name="TunnelStep" Visibility="Collapsed">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                        <TextBlock Style="{StaticResource SectionTitle}" Text="2. 配置专用隧道" VerticalAlignment="Center"/>
+                        <Button Style="{StaticResource StepTip}" AutomationProperties.Name="配置专用隧道说明"
+                                ToolTip="在 Windows 填写自有云服务器的公网入口和两端隧道 IP。两个隧道 IP 须是同一私有 /30 网段内的不同主机地址，且与本机现有网络无冲突。&#xA;&#xA;公网入口格式和网段校验通过后即可交换公钥。"/>
+                    </StackPanel>
+                    <Border Style="{StaticResource StepCard}">
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource FieldLabel}" Margin="0,0,0,5" Text="云服务器公网入口（Endpoint）"/>
+                            <TextBox x:Name="Endpoint" MaxLength="260" AutomationProperties.Name="云服务器公网入口"
+                                     ToolTip="填写自有云服务器的公网 IP 或域名及 UDP 端口，例如 vpn.example.com:51820。Windows 用这个入口发起握手。"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="Windows 隧道 IP"/>
+                                    <TextBox x:Name="LocalIp" MaxLength="15" AutomationProperties.Name="Windows 隧道 IP" Text="10.77.0.2"
+                                             ToolTip="握手后，云端用这个隧道 IP 访问 Windows 的 API。"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="云服务器隧道 IP"/>
+                                    <TextBox x:Name="CloudIp" MaxLength="15" AutomationProperties.Name="云服务器隧道 IP" Text="10.77.0.1"/>
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+                <StackPanel x:Name="CloudStep" Visibility="Collapsed">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                        <TextBlock Style="{StaticResource SectionTitle}" Text="3. 交换公钥并检测握手" VerticalAlignment="Center"/>
+                        <Button Style="{StaticResource StepTip}" AutomationProperties.Name="交换公钥和检测握手说明"
+                                ToolTip="在自有 Ubuntu 云服务器应用配置，并在云平台安全组和 Ubuntu 防火墙放行摘要中的 UDP 端口。公钥对应的私钥由各自的设备保存。&#xA;&#xA;回到 Windows 填写云服务器公钥，点击「检测握手」并处理管理员授权。握手成功后即可绑定 API。"/>
+                    </StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                        <Border Style="{StaticResource StepCard}">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource SectionTitle}" Text="Ubuntu 云服务器"/>
+                                <TextBox x:Name="CloudSummary" Style="{StaticResource CodePreview}" Margin="0,8,0,8" MinHeight="92"
+                                         AutomationProperties.Name="云端配置摘要"/>
+                                <WrapPanel>
+                                    <Button Content="复制 Ubuntu 配置" Click="CopyCloudSetup" Margin="0,0,8,6"
+                                            ToolTip="首次部署时，在 Ubuntu 终端粘贴并运行。脚本新建并启动 wg-mirror，最后输出云服务器公钥。"/>
+                                    <Button Content="复制 Peer 配置" Click="CopyCloudPeer" Margin="0,0,8,6"
+                                            ToolTip="复用现有隧道时，在云端配置中添加或替换 Windows 对应的 Peer。核对云端隧道 IP 与监听端口后重新加载。"/>
+                                    <Button Content="复制云端检查命令" Click="CopyCloudCheck" Margin="0,0,0,6"
+                                            ToolTip="在 Ubuntu 只读核对隧道、监听端口、两端公钥、Peer 地址和最近握手。"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+                        <Border Grid.Column="2" Style="{StaticResource StepCard}">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource SectionTitle}" Text="Windows 控制台"/>
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="Windows 公钥（写入云端 Peer）"/>
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Content="复制公钥" Click="CopyPublicKey" Margin="8,0,0,0"
+                                            ToolTip="将 Windows 公钥填入 Ubuntu 配置中对应 Peer 的 PublicKey。"/>
+                                    <TextBox x:Name="PublicKey" IsReadOnly="True" AutomationProperties.Name="Windows 公钥"/>
+                                </DockPanel>
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="云服务器公钥（从 Ubuntu 复制）"/>
+                                <TextBox x:Name="CloudPublicKey" MaxLength="44" AutomationProperties.Name="云服务器公钥"
+                                         ToolTip="在 Ubuntu 执行 sudo wg show wg-mirror public-key，将输出的一整行填入这里。"
+                                         TextChanged="CloudPublicKeyChanged"/>
+                                <Button Content="重新生成 Windows 公钥" HorizontalAlignment="Left" Click="RegenerateKey" Margin="0,10,0,0"
+                                        ToolTip="仅在需要更换密钥时使用。生成后须用新公钥更新云端的 Windows Peer。"/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </StackPanel>
+                <StackPanel x:Name="BindingStep" Visibility="Collapsed">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                        <TextBlock Style="{StaticResource SectionTitle}" Text="4. 绑定 Windows HTTPS API" VerticalAlignment="Center"/>
+                        <Button Style="{StaticResource StepTip}" AutomationProperties.Name="绑定 Windows HTTPS API 说明"
+                                ToolTip="确认绑定后，Windows 会在隧道 IP 上启用 HTTPS、关闭 HTTP，并配置匹配该 IP 的证书和仅允许云端隧道 IP 访问的入站规则。更改监听可能会重启 API，影响正在上传的文件或流式连接。&#xA;&#xA;HTTPS 监听绑定成功后，即可从 Ubuntu 发起验收请求。"/>
+                    </StackPanel>
+                    <Border Style="{StaticResource StepCard}">
+                        <StackPanel>
+                            <TextBlock Foreground="{StaticResource GreenBrush}" Text="WireGuard 已握手"/>
+                            <TextBlock Style="{StaticResource FieldLabel}" Text="拟使用的 HTTPS 地址"/>
+                            <TextBox x:Name="ApiAddress" IsReadOnly="True" AutomationProperties.Name="拟使用的 HTTPS 地址"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+                <StackPanel x:Name="ValidationStep" Visibility="Collapsed">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                        <TextBlock Style="{StaticResource SectionTitle}" Text="5. 从 Ubuntu 实测 API" VerticalAlignment="Center"/>
+                        <Button Style="{StaticResource StepTip}" AutomationProperties.Name="从 Ubuntu 实测 API 说明"
+                                ToolTip="在 Windows 的「服务 → HTTPS 证书」导出 PEM 公有证书，以 mirror-api.pem 保存到 Ubuntu 终端当前目录。运行验收命令，按提示输入已启用且有「检查服务状态」权限的 API 密钥。&#xA;&#xA;收到 HTTP 200 和 X-Request-Id 后，回 Windows 检查验收结果，核对来源 IP 和请求 ID。"/>
+                    </StackPanel>
+                    <Border Style="{StaticResource StepCard}">
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource FieldLabel}" Text="云端验收命令" Margin="0,0,0,5"/>
+                            <TextBox x:Name="CloudValidation" Style="{StaticResource CodePreview}" Height="122"
+                                     Margin="0,0,0,8" AutomationProperties.Name="云端验收命令"/>
+                            <WrapPanel>
+                                <Button Content="复制验收命令" Click="CopyValidation" Margin="0,0,8,4"/>
+                                <Button Content="检查验收结果" Click="CheckValidation" Margin="0,0,0,4"
+                                        ToolTip="核对访问日志中的请求 ID 与响应头 X-Request-Id 是否一致，来源应为云端隧道 IP。"/>
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </ScrollViewer>
+        <TextBlock x:Name="Feedback" Grid.Row="3" Margin="0,12,0,8" TextWrapping="Wrap"
+                   AutomationProperties.LiveSetting="Polite"/>
+        <Border Grid.Row="4" BorderThickness="0,1,0,0" BorderBrush="{StaticResource BorderBrush}" Padding="0,12,0,0">
+            <DockPanel LastChildFill="False">
+                <Button x:Name="Cancel" DockPanel.Dock="Left" Content="取消" Click="CancelClicked" MinWidth="86"/>
+                <Button x:Name="Next" DockPanel.Dock="Right" Content="下一步" Style="{StaticResource Primary}"
+                        MinWidth="102" Click="NextClicked"/>
+                <Button x:Name="Back" DockPanel.Dock="Right" Content="上一步" MinWidth="95" Click="GoBack" Margin="0,0,9,0"/>
+            </DockPanel>
+        </Border>
+    </Grid>
+</Window>
